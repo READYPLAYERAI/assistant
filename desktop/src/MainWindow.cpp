@@ -23,7 +23,7 @@
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
-    setWindowTitle(tr("LLM Chat"));
+    setWindowTitle(tr("assistant"));
     resize(900, 700);
 
     auto *central = new QWidget(this);

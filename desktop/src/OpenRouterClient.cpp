@@ -42,7 +42,7 @@ void OpenRouterClient::sendChat(const QString &apiKey, const QString &model, con
     m_cancelled = false;
 
     const QString endpoint = qEnvironmentVariable(
-        "LLMCHAT_OPENROUTER_URL",
+        "ASSISTANT_OPENROUTER_URL",
         QStringLiteral("https://openrouter.ai/api/v1/chat/completions"));
 
     QJsonObject payload;
@@ -54,7 +54,7 @@ void OpenRouterClient::sendChat(const QString &apiKey, const QString &model, con
     QNetworkRequest request{QUrl(endpoint)};
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setRawHeader("Authorization", "Bearer " + apiKey.toUtf8());
-    request.setRawHeader("X-Title", "LLM Chat");
+    request.setRawHeader("X-Title", "assistant");
     request.setRawHeader("HTTP-Referer", "https://localhost");
     request.setTransferTimeout(300000);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
