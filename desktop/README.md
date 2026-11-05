@@ -1,4 +1,4 @@
-# LLM Chat (desktop)
+# assistant (desktop)
 
 A minimal desktop chat client for [OpenRouter](https://openrouter.ai), written in C++17 with Qt 6 Widgets. It keeps a single conversation with streaming replies and a plain-text transcript. It targets KDE Plasma on Linux but is plain Qt.
 
@@ -16,7 +16,7 @@ cmake --build build -j"$(nproc)"
 ## Run
 
 ```sh
-./build/llmchat
+./build/assistant
 ```
 
 ## API key
@@ -25,7 +25,7 @@ Get a key at <https://openrouter.ai/keys> and paste it into the key field (the f
 
 ## Config
 
-The configuration file lives at `~/.config/llmchat/config.ini`. It uses the keys `api/model` and `api/rememberKey`, and `api/key` only when "Remember key" is enabled. Permissions are forced to `600` (owner read/write). The key is stored as plain text, so anyone who can read your home directory config can read it.
+The configuration file lives at `~/.config/assistant/assistant/config.ini`. It uses the keys `api/model` and `api/rememberKey`, and `api/key` only when "Remember key" is enabled. Permissions are forced to `600` (owner read/write). The key is stored as plain text, so anyone who can read your home directory config can read it. Settings are migrated automatically from the old `~/.config/llmchat/` location the first time the renamed app starts.
 
 ## Model
 
@@ -37,7 +37,7 @@ Type in the input box. `Enter` sends the message, `Shift+Enter` inserts a newlin
 
 ## Development
 
-Set `LLMCHAT_OPENROUTER_URL` to point the client at a local stub server instead of the real endpoint. The default is `https://openrouter.ai/api/v1/chat/completions`.
+Set `ASSISTANT_OPENROUTER_URL` to point the client at a local stub server instead of the real endpoint. The default is `https://openrouter.ai/api/v1/chat/completions`.
 
 ## Install (optional)
 
@@ -45,7 +45,7 @@ Set `LLMCHAT_OPENROUTER_URL` to point the client at a local stub server instead 
 cmake --install build --prefix ~/.local
 ```
 
-This installs the `llmchat` binary to `~/.local/bin` and the desktop entry to `~/.local/share/applications`.
+This installs the `assistant` binary to `~/.local/bin` and the desktop entry to `~/.local/share/applications`.
 
 ## Current limitations
 

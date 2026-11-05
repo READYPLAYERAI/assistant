@@ -14,7 +14,7 @@ Requires Qt 6 (`qt6-base`), CMake ≥ 3.21 and a C++17 compiler.
 ```sh
 cmake -S desktop -B desktop/build -DCMAKE_BUILD_TYPE=Release
 cmake --build desktop/build -j"$(nproc)"
-./desktop/build/llmchat
+./desktop/build/assistant
 ```
 
 Paste an OpenRouter API key from <https://openrouter.ai/keys> into the key field. See [`desktop/README.md`](desktop/README.md) for details, configuration and limitations.
