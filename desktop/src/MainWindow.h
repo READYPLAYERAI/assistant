@@ -24,7 +24,6 @@ private slots:
     void saveSettings();
     void sendMessage();
     void stopStreaming();
-    void clearConversation();
     void onStreamStarted();
     void onContentDelta(const QString &text);
     void onStreamFinished(const QString &fullText);
@@ -41,7 +40,6 @@ private:
     QPlainTextEdit *m_input = nullptr;
     QPushButton *m_sendButton = nullptr;
     QPushButton *m_stopButton = nullptr;
-    QPushButton *m_clearButton = nullptr;
 
     OpenRouterClient *m_client = nullptr;
     QJsonArray m_messages;

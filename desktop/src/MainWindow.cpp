@@ -68,21 +68,22 @@ MainWindow::MainWindow(QWidget *parent)
     auto *inputLayout = new QHBoxLayout;
     m_input = new QPlainTextEdit(central);
     m_input->setObjectName(QStringLiteral("input"));
-    m_input->setFixedHeight(72);
     m_input->setPlaceholderText(tr("Message… (Enter to send, Shift+Enter for newline)"));
 
     auto *buttonLayout = new QVBoxLayout;
+    buttonLayout->setSpacing(6);
     m_sendButton = new QPushButton(tr("Send"), central);
     m_sendButton->setObjectName(QStringLiteral("sendButton"));
     m_stopButton = new QPushButton(tr("Stop"), central);
     m_stopButton->setObjectName(QStringLiteral("stopButton"));
     m_stopButton->setEnabled(false);
-    m_clearButton = new QPushButton(tr("Clear"), central);
-    m_clearButton->setObjectName(QStringLiteral("clearButton"));
 
     buttonLayout->addWidget(m_sendButton);
     buttonLayout->addWidget(m_stopButton);
-    buttonLayout->addWidget(m_clearButton);
+
+    m_input->setFixedHeight(m_sendButton->sizeHint().height()
+                            + m_stopButton->sizeHint().height()
+                            + buttonLayout->spacing());
 
     inputLayout->addWidget(m_input, 1);
     inputLayout->addLayout(buttonLayout, 0);
@@ -107,7 +108,6 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(m_sendButton, &QPushButton::clicked, this, &MainWindow::sendMessage);
     connect(m_stopButton, &QPushButton::clicked, this, &MainWindow::stopStreaming);
-    connect(m_clearButton, &QPushButton::clicked, this, &MainWindow::clearConversation);
 
     m_input->installEventFilter(this);
 }
@@ -169,17 +169,6 @@ void MainWindow::stopStreaming()
     m_stopRequested = true;
     m_stopButton->setEnabled(false);
     m_client->cancel();
-}
-
-void MainWindow::clearConversation()
-{
-    if (m_assistantStreaming)
-        return;
-
-    m_transcript->clear();
-    m_messages = QJsonArray();
-    m_assistantStartPos = 0;
-    statusBar()->showMessage(tr("Ready"));
 }
 
 void MainWindow::onStreamStarted()
@@ -266,7 +255,6 @@ void MainWindow::setBusy(bool busy)
     m_sendButton->setEnabled(!busy);
     m_stopButton->setEnabled(busy);
     m_input->setEnabled(!busy);
-    m_clearButton->setEnabled(!busy);
     if (!busy)
         m_input->setFocus();
 }
