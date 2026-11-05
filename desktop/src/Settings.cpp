@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QStringList>
 
 namespace {
 
@@ -19,6 +20,35 @@ QString configDir()
     return dir;
 }
 
+void migrateLegacyConfig(const QString &targetPath)
+{
+    if (QFileInfo::exists(targetPath))
+        return;
+
+    // Older builds were called "llmchat"; keep their saved key and model.
+    const QString legacyRoot =
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    const QStringList candidates{
+        legacyRoot + QStringLiteral("/llmchat/llmchat/config.ini"),
+        legacyRoot + QStringLiteral("/llmchat/config.ini"),
+    };
+
+    for (const QString &candidate : candidates) {
+        if (!QFileInfo::exists(candidate))
+            continue;
+        if (QFile::copy(candidate, targetPath))
+            QFile::setPermissions(targetPath, QFile::ReadOwner | QFile::WriteOwner);
+        break;
+    }
+}
+
+QString configFilePath()
+{
+    const QString path = configDir() + QStringLiteral("/config.ini");
+    migrateLegacyConfig(path);
+    return path;
+}
+
 } // namespace
 
 Settings &Settings::instance()
@@ -28,7 +58,7 @@ Settings &Settings::instance()
 }
 
 Settings::Settings()
-    : m_settings(configDir() + QStringLiteral("/config.ini"), QSettings::IniFormat)
+    : m_settings(configFilePath(), QSettings::IniFormat)
 {
 }
 
