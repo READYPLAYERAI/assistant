@@ -33,7 +33,7 @@ The model defaults to `~deepseek/deepseek-flash-latest`. OpenRouter requires the
 
 ## Usage
 
-Type in the input box. `Enter` sends the message, `Shift+Enter` inserts a newline. `Stop` ends a streaming reply; the partial text is kept and marked `[stopped]`. `Clear` resets the conversation. Errors appear in the status bar and inline in the transcript as `[error] …`.
+Type in the input box. `Enter` sends the message, `Shift+Enter` inserts a newline. `Stop` ends a streaming reply; the partial text is kept and marked `[stopped]`. The transcript is kept for the whole session and there is no in-app reset; the conversation starts fresh the next time the app is launched. Errors appear in the status bar and inline in the transcript as `[error] …`.
 
 ## Development
 
