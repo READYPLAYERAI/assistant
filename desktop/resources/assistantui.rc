@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gui name="assistant" version="1"
+     xmlns="http://www.kde.org/standards/kxmlgui/1.0">
+  <MenuBar>
+    <Menu name="file">
+      <text>&amp;File</text>
+      <Action name="file_new"/>
+      <Separator/>
+      <Action name="file_quit"/>
+    </Menu>
+    <Menu name="edit">
+      <text>&amp;Edit</text>
+      <Action name="edit_copy"/>
+      <Separator/>
+      <Action name="edit_find"/>
+      <Action name="edit_find_next"/>
+      <Action name="edit_find_prev"/>
+    </Menu>
+    <Menu name="view">
+      <text>&amp;View</text>
+      <Action name="show_archived"/>
+      <Action name="focus_input"/>
+    </Menu>
+    <Menu name="settings">
+      <text>&amp;Settings</text>
+      <Action name="options_configure"/>
+    </Menu>
+    <Menu name="help">
+      <text>&amp;Help</text>
+      <Action name="help_about_app"/>
+    </Menu>
+  </MenuBar>
+</gui>

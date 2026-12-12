@@ -4,7 +4,14 @@ project(assistant VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network Sql Test WebEngineWidgets)
+find_package(KF6ConfigWidgets REQUIRED)
+find_package(KF6XmlGui REQUIRED)
+find_package(KF6CoreAddons REQUIRED)
+find_package(KF6Config REQUIRED)
+find_package(KF6WidgetsAddons REQUIRED)
+find_package(KF6ColorScheme REQUIRED)
+find_package(KF6Wallet REQUIRED)
 qt_standard_project_setup()
 
 qt_add_executable(assistant
@@ -13,11 +20,149 @@ qt_add_executable(assistant
     src/MainWindow.cpp
     src/Settings.h
     src/Settings.cpp
+    src/SearchResult.h
+    src/SearchProvider.h
+    src/SearchProvider.cpp
+    src/Tool.h
+    src/ToolRunner.h
+    src/ToolRunner.cpp
+    src/WebSearchTool.h
+    src/WebSearchTool.cpp
+    src/FetchPageTool.h
+    src/FetchPageTool.cpp
+    src/ProcessCapture.h
+    src/ProcessCapture.cpp
+    src/FsPath.h
+    src/FsPath.cpp
+    src/ListDirTool.h
+    src/ListDirTool.cpp
+    src/ReadFileTool.h
+    src/ReadFileTool.cpp
+    src/GlobTool.h
+    src/GlobTool.cpp
+    src/GrepTool.h
+    src/GrepTool.cpp
+    src/FormatNumber.h
+    src/ExpressionParser.h
+    src/ExpressionParser.cpp
+    src/CalculatorTool.h
+    src/CalculatorTool.cpp
+    src/UnitConverter.h
+    src/UnitConverter.cpp
+    src/UnitConvertTool.h
+    src/UnitConvertTool.cpp
+    src/CurrencyTool.h
+    src/CurrencyTool.cpp
+    src/SecretStore.h
+    src/SecretStore.cpp
     src/OpenRouterClient.h
     src/OpenRouterClient.cpp
+    src/BrowserEngine.h
+    src/BrowserEngine.cpp
+    src/KagiLoginDialog.h
+    src/KagiLoginDialog.cpp
+    src/KagiSearchProvider.h
+    src/KagiSearchProvider.cpp
+    src/ChatStore.h
+    src/ChatStore.cpp
+    src/ConfigureDialog.h
+    src/ConfigureDialog.cpp
+    src/TimeFormat.h
+    src/TimeFormat.cpp
+    src/TranscriptView.h
+    src/TranscriptView.cpp
+    src/ThreadItemDelegate.h
+    src/ThreadItemDelegate.cpp
 )
 
-target_link_libraries(assistant PRIVATE Qt6::Widgets Qt6::Network)
+qt_add_resources(assistant "assistant_ui" PREFIX "/" FILES resources/assistantui.rc)
+qt_add_resources(assistant "assistant_tools" PREFIX "/tools" BASE resources/tools
+    FILES resources/tools/kagi_extract.js resources/tools/readability.js
+          resources/tools/turndown.js resources/tools/turndown-plugin-gfm.js)
+
+target_link_libraries(assistant PRIVATE Qt6::Widgets Qt6::Network Qt6::Sql Qt6::WebEngineWidgets
+    KF6::ConfigWidgets KF6::XmlGui KF6::CoreAddons KF6::ConfigCore KF6::WidgetsAddons KF6::ColorScheme KF6::Wallet)
 
 install(TARGETS assistant RUNTIME DESTINATION bin)
 install(FILES resources/assistant.desktop DESTINATION share/applications)
+
+enable_testing()
+
+qt_add_executable(assistant_chatstore_test
+    tests/ChatStoreTest.cpp
+    src/ChatStore.cpp
+)
+
+target_include_directories(assistant_chatstore_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_chatstore_test PRIVATE Qt6::Sql Qt6::Test)
+
+add_test(NAME chatstore COMMAND assistant_chatstore_test)
+
+qt_add_executable(assistant_settings_test
+    tests/SettingsTest.cpp
+    src/Settings.cpp
+    src/SecretStore.cpp
+)
+
+target_include_directories(assistant_settings_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_settings_test PRIVATE Qt6::Core Qt6::Test
+    KF6::ConfigCore KF6::Wallet)
+
+add_test(NAME settings COMMAND assistant_settings_test)
+
+qt_add_executable(assistant_openrouter_test
+    tests/OpenRouterClientTest.cpp
+    src/OpenRouterClient.cpp
+)
+
+target_include_directories(assistant_openrouter_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_openrouter_test PRIVATE Qt6::Network Qt6::Test)
+
+add_test(NAME openrouter COMMAND assistant_openrouter_test)
+
+qt_add_executable(assistant_tools_test
+    tests/ToolRunnerTest.cpp
+    src/ToolRunner.cpp
+    src/SearchProvider.cpp
+    src/WebSearchTool.cpp
+    src/FetchPageTool.cpp
+    src/Settings.cpp
+    src/SecretStore.cpp
+)
+
+target_include_directories(assistant_tools_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_tools_test PRIVATE Qt6::Core Qt6::Test
+    KF6::ConfigCore KF6::Wallet)
+
+add_test(NAME tools COMMAND assistant_tools_test)
+set_tests_properties(tools PROPERTIES
+    ENVIRONMENT "ASSISTANT_KEYRING=off;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config")
+
+qt_add_executable(assistant_fstools_test
+    tests/FsToolsTest.cpp
+    src/ProcessCapture.cpp
+    src/FsPath.cpp
+    src/ListDirTool.cpp
+    src/ReadFileTool.cpp
+    src/GlobTool.cpp
+    src/GrepTool.cpp
+)
+
+target_include_directories(assistant_fstools_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_fstools_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME fstools COMMAND assistant_fstools_test)
+
+qt_add_executable(assistant_calc_test
+    tests/CalcToolsTest.cpp
+    src/ExpressionParser.cpp
+    src/CalculatorTool.cpp
+    src/UnitConverter.cpp
+    src/UnitConvertTool.cpp
+    src/CurrencyTool.cpp
+)
+
+target_include_directories(assistant_calc_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_calc_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+
+add_test(NAME calc COMMAND assistant_calc_test)
