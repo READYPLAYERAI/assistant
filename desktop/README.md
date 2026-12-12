@@ -1,10 +1,18 @@
 # assistant (desktop)
 
-A minimal desktop chat client for [OpenRouter](https://openrouter.ai), written in C++17 with Qt 6 Widgets. It keeps a single conversation with streaming replies and a plain-text transcript. It targets KDE Plasma on Linux but is plain Qt.
+A minimal desktop chat client for [OpenRouter](https://openrouter.ai), written in C++17 with Qt 6 Widgets and the KF6 frameworks (KXmlGui, KConfigWidgets, KCoreAddons, KWidgetsAddons, KColorScheme). It targets KDE Plasma on Linux and renders an IRC-style transcript. It keeps multiple chat threads persisted locally in SQLite, with streaming replies.
+
+## Screenshots
+
+![Main window: thread sidebar, IRC transcript and a tool call](../docs/screenshots/main-window.png)
+
+![Archived chats revealed in the sidebar](../docs/screenshots/archived-chats.png)
+
+![Configure dialog with the OpenRouter, web search and filesystem settings](../docs/screenshots/configure.png)
 
 ## Requirements
 
-On Arch Linux, install the Arch packages `qt6-base` (provides Widgets and Network), plus `cmake` and `g++`. No QML or `qt6-declarative` is needed. The build requires CMake ≥ 3.21 and a C++17 toolchain.
+On Arch Linux, install the Arch packages `qt6-base` (Widgets, Network, Sql and the SQLite driver), `kconfig`, `kconfigwidgets`, `kcoreaddons`, `kxmlgui`, `kwidgetsaddons`, `kcolorscheme`, `ki18n`, `qt6-webengine` and `kwallet`, plus `cmake` and `g++`. `ctest` comes from CMake. No QML or `qt6-declarative` is needed. The calculator and unit converters are compiled into the app; the currency converter uses the already-required Qt Network stack and needs internet access, but no API key and no extra package. The build requires CMake ≥ 3.21 and a C++17 toolchain. Qt WebEngine pulls in Chromium at runtime, which powers the embedded browser used for web search.
 
 ## Build
 
@@ -21,23 +29,154 @@ cmake --build build -j"$(nproc)"
 
 ## API key
 
-Get a key at <https://openrouter.ai/keys> and paste it into the key field (the field is masked). If "Remember key" is left unchecked the key stays in memory for the session only. If it is checked the key is persisted (see Config below).
+Get a key at <https://openrouter.ai/keys>. Open `Settings → Configure assistant…` (or `Ctrl+,`) and paste the key into the masked field, choose a model and optionally enable "Remember key". If "Remember key" is left unchecked the key stays in memory for the session only. If it is checked the key is persisted (see Config below).
 
 ## Config
 
-The configuration file lives at `~/.config/assistant/assistant/config.ini`. It uses the keys `api/model` and `api/rememberKey`, and `api/key` only when "Remember key" is enabled. Permissions are forced to `600` (owner read/write). The key is stored as plain text, so anyone who can read your home directory config can read it. Settings are migrated automatically from the old `~/.config/llmchat/` location the first time the renamed app starts.
+The configuration file lives at `~/.config/assistant/assistant/config.ini`. It uses the keys `api/model` and `api/rememberKey`, and `api/key` only when "Remember key" is enabled. Permissions are forced to `600` (owner read/write). When "Remember key" is checked the key is kept in KWallet (folder `assistant`, entry `openrouter-api-key`); when it is unchecked the key stays in memory for the session only. When no wallet is available the key falls back to plain text in `config.ini` with mode `600` and the app shows a warning in the configure dialog; set `ASSISTANT_KEYRING=off` to force that fallback. Settings are migrated automatically from the old `~/.config/llmchat/` location the first time the renamed app starts. Window size and splitter position are stored separately by KXmlGui/KConfig in `~/.config/assistantrc`.
+
+## Data
+
+Chat history is stored in SQLite at `~/.local/share/assistant/assistant/assistant.db` (WAL mode). The file and its parent directory are created automatically on first launch, and history survives restarts.
+
+- `threads` — title, model, archived flag, message count, timestamps.
+- `messages` — role, status, text, model, error, timestamps.
 
 ## Model
 
-The model defaults to `~deepseek/deepseek-flash-latest`. OpenRouter requires the leading `~` for alias model ids; without it the API returns HTTP 400 "not a valid model ID". The model field accepts any OpenRouter model id.
+The configured model is the default for new chats, and each thread stores its own model; opening a thread restores that thread's model. The model defaults to `~deepseek/deepseek-flash-latest`. OpenRouter requires the leading `~` for alias model ids; without it the API returns HTTP 400 "not a valid model ID". The model field accepts any OpenRouter model id.
+
+## Web search
+
+When web search is enabled, the model can call two tools:
+
+- `web_search(query, num_results?, fetch_content?)` — search the web and return ranked titles, links and snippets; `num_results` defaults to the configured count and `fetch_content` also fetches the readable text of each page.
+- `fetch_page(url)` — fetch one absolute `http(s)` URL and return its readable Markdown.
+
+Results come from [Kagi](https://kagi.com) and require a paid Kagi account plus a one-time sign-in. Configure it under `Settings → Configure assistant…` → *Web search*: toggle **Enable web search tools**, pick the **Provider** (Kagi), set **Results per search**, toggle **Fetch page content with search results**, then use **Sign in to Kagi…** and **Test search**.
+
+The session lives in the app's own browser profile at `~/.local/share/assistant/assistant/web-profile` (override with `ASSISTANT_PROFILE_DIR`); delete that directory to sign out. Search runs in an embedded Chromium — no external browser and no Node — and the browser starts lazily on the first message.
+
+The same operations are available from the terminal:
+
+```sh
+./build/assistant --probe-search "query" -n 3
+./build/assistant --probe-search "query" -n 2 --content
+./build/assistant --probe-content https://example.com
+```
+
+Exit code `0` means success and `1` means failure; set `ASSISTANT_NO_LOGIN=1` to suppress the sign-in window in scripts. If Chromium's sandbox cannot start, try `QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox"`.
+
+## Filesystem tools
+
+When filesystem tools are enabled, the model can call four read-only tools:
+
+- `list_dir(path, depth?)` — list a directory (default depth 1, maximum 3), showing sizes and including hidden entries; it does not descend into pruned directories.
+- `read_file(path, offset?, limit?)` — read UTF-8 text by line, default limit 2000 lines, stopping at 50 KiB; it refuses binary files and files larger than 5 MiB.
+- `glob(pattern, path?, max?)` — a find(1) `-name` glob such as `*.cpp`, default maximum 500 results.
+- `grep(pattern, path?, glob?, max?, regex?, ignore_case?)` — GNU grep, fixed-string by default, default maximum 200 matches, returning results as `path:line:text`.
+
+Configure it under `Settings → Configure assistant…` → *Filesystem*: toggle **Enable filesystem tools (read-only)**. The setting is stored as `tools/filesystemEnabled` in `config.ini` and is enabled by default; disable it to hand the model no filesystem access at all.
+
+Paths may be absolute, `~`-relative or relative to `$HOME`, and every path must resolve inside `$HOME` or `/tmp` after canonicalisation — anything else is rejected, and symlinks are never followed for recursive searches. Recursive searches skip `.git`, `node_modules`, `.cache`, `build`, `__pycache__`, `.venv`, `target` and `dist`. Timeouts are 5 s for `list_dir` and `read_file`, and 15 s for `glob` and `grep`.
+
+The tools are strictly read-only: nothing is written, renamed, moved or deleted, and no shell is executed. Implementation lives in `src/ListDirTool.cpp`, `src/ReadFileTool.cpp`, `src/GlobTool.cpp` and `src/GrepTool.cpp`; results are capped and truncated with an explicit marker. Because they are read-only, several filesystem calls in one turn run concurrently.
+
+## Calculator, units and currency
+
+Three always-on, read-only tools let the model do arithmetic and conversions instead of guessing. They need no extra package, no API key and no sign-in.
+
+- `calculate(expression)` — evaluates an arithmetic expression and returns the number. Supports `+ - * / % ^`, parentheses, factorial (`5!`), percent (`50% of 200`), the constants `pi`, `e` and `tau`, hex (`0x1F`) and binary (`0b1010`) literals, and the functions `sqrt`, `cbrt`, `abs`, `ln`, `log`, `log2`, `exp`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `round`, `floor`, `ceil`, `mod`, `pow`, `min` and `max`. Trigonometry uses radians.
+- `convert_units(value, from, to)` — converts between units in the length, mass, temperature, volume, area, speed, pressure, energy, power, time, data and angle categories. Unit names are case-insensitive and common aliases work, for example `10 km` to `mi`, `100 c` to `f`, `1 kg` to `lb`, `1 gal` to `l`, `1 byte` to `bit` or `180 deg` to `rad`.
+- `convert_currency(amount, from, to)` — converts between the major currencies published by the European Central Bank (USD, EUR, GBP, JPY, AUD, CAD, CHF, CNY, INR and others) using daily reference rates from [frankfurter.dev](https://frankfurter.dev). The result includes the rate and its reference date, for example `10 USD = 9.19 EUR (1 USD = 0.91912 EUR; ECB reference, 2026-12-09)`. Rates are cached in memory for six hours. This tool needs internet access but no API key; if a currency is not covered, the model can fall back to `web_search` when that is enabled.
+
+The three tools are always on, never mutate anything, and the calculator and unit converter need no network access. Because they are read-only, several calls in one turn run concurrently.
+
+The same operations are available from the terminal:
+
+```sh
+./build/assistant --probe-calc "2 + 2 * 3"
+./build/assistant --probe-units 10 km mi
+./build/assistant --probe-currency 10 USD EUR
+```
+
+Exit code `0` means success and `1` means failure.
+
+## Chats
+
+The left sidebar lists chats with the newest activity first, as two-line rows: the thread title and the relative last-activity time on the first line, and a dim preview of the last message on the second. `New chat` (`Ctrl+N`, or `File → New chat`) starts an empty thread, and switching chats loads that thread's stored history and its model.
+
+Threads are auto-titled from the first user message: the text is whitespace-collapsed, then truncated to 60 characters plus `…` when longer.
+
+`View → Show Archived Chats` reveals archived threads (a checkable menu item, replacing the old checkbox). Right-clicking a thread opens a context menu with `Archive`/`Unarchive` and `Delete`. Archive only hides the thread from the normal list and can be undone. Delete is permanent: it removes the thread and all its messages after a confirmation prompt, with no undo and no soft delete.
+
+The window title shows `Chat title — assistant` when a titled chat is open.
+
+## Transcript
+
+The transcript is rendered in a fixed IRC-style format:
+
+```
+10:41 you            | hey, what's a monad?
+10:41 deepseek-flash | A monoid in the category of endofunctors.
+```
+
+- Each message is timestamped with the local `HH:mm` clock derived from its stored UTC timestamp.
+- The nick is `you` for user messages, and the responding model id for assistant messages (the last path segment, elided with `…` when too long).
+- The nick column is fixed-width, so every message body starts at the same x and wrapped lines align under the body.
+- A dim centred date separator is inserted when the local date changes.
+- Real newlines inside a message are preserved, but there are no blank lines between messages.
+- `(stopped)`, `[error: …]` and `▍` (while streaming) are shown inline.
+- URLs are clickable and open in the default browser.
+- The transcript uses the system font and KDE palette colours; there is no markdown or HTML.
+- Tool activity is shown as a single dim line per call, not the full results (the model receives the full text):
+
+  ```
+  10:42 deepseek-flash | ⚙ web_search("kagi")
+  10:42 tool           | web_search("kagi") → 5 results
+  ```
 
 ## Usage
 
-Type in the input box. `Enter` sends the message, `Shift+Enter` inserts a newline. `Stop` ends a streaming reply; the partial text is kept and marked `[stopped]`. The transcript is kept for the whole session and there is no in-app reset; the conversation starts fresh the next time the app is launched. Errors appear in the status bar and inline in the transcript as `[error] …`.
+Type in the input box. `Enter` sends the message, `Shift+Enter` inserts a newline.
+
+- `Esc` stops a streaming reply or a running tool call when no find bar is open.
+- The send button (one button tall, to the right of the input) becomes a stop button while a reply streams; clicking it or pressing `Esc` ends the reply, keeps the partial text and marks it `(stopped)`.
+- Errors are stored and shown inline as `[error: …]`.
+- `Ctrl+F` opens the find bar, `Enter` finds the next match, `Shift+Enter` finds the previous one, `F3`/`Shift+F3` repeat with wraparound, and `Esc` closes the find bar.
+- Messages are stored per thread, and history persists across restarts.
+- Tool activity can take a while; `web_search` with content fetching is the slow path.
+
+## Menus and shortcuts
+
+- **File** → New chat (`Ctrl+N`), Quit (`Ctrl+Q`)
+- **Edit** → Copy (`Ctrl+C`), Find (`Ctrl+F`), Find Next (`F3`), Find Previous (`Shift+F3`)
+- **View** → Show Archived Chats, Focus Message Input (`Ctrl+L`)
+- **Settings** → Configure assistant… (`Ctrl+,`)
+- **Help** → About assistant
 
 ## Development
 
-Set `ASSISTANT_OPENROUTER_URL` to point the client at a local stub server instead of the real endpoint. The default is `https://openrouter.ai/api/v1/chat/completions`.
+Set `ASSISTANT_OPENROUTER_URL` to point the client at a local stub server instead of the real endpoint. The default is `https://openrouter.ai/api/v1/chat/completions`. Use `ASSISTANT_PROFILE_DIR` to relocate the embedded browser profile while developing. The search tools can be exercised from the terminal with `--probe-search` and `--probe-content` (see Web search above).
+
+The documentation screenshots are generated by an opt-in target:
+
+```sh
+cmake -S desktop -B desktop/build -DASSISTANT_BUILD_SCREENSHOTS=ON
+cmake --build desktop/build --target assistant_screenshots
+./desktop/build/assistant_screenshots docs/screenshots
+```
+
+Run it against a seeded database, not your real chats; it grabs the main window, the archived
+view and the Configure dialog with `QWidget::grab()`.
+
+Run the store tests from `desktop/` with:
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+The tests use a temporary database and need no display.
 
 ## Install (optional)
 
@@ -49,7 +188,11 @@ This installs the `assistant` binary to `~/.local/bin` and the desktop entry to 
 
 ## Current limitations
 
-- Plain text only: no markdown, HTML, or code highlighting.
-- One conversation at a time, with no saved history.
-- No token or cost display.
-- No attachments or tool calling.
+- Plain text only: no markdown, HTML, or code highlighting. Links are clickable, but the transcript is still plain text with no rich-text rendering.
+- No token or cost display, and no attachments.
+- The model can only call read-only tools: `web_search`, `fetch_page`, `list_dir`, `read_file`, `glob`, `grep`, `calculate`, `convert_units` and `convert_currency`. There are no write, rename, move or delete tools, no shell, and no arbitrary code execution.
+- Search is Kagi-only; the provider interface exists but no other engines are implemented.
+- Read-only tool batches run concurrently, up to 8 at a time; a batch containing an unknown or non-concurrency-safe tool falls back to sequential execution.
+- There is currently no cap on the number of tool rounds per turn. The model decides when to stop researching; press `Esc` to interrupt a turn that keeps going.
+- No sync or backend yet; storage is local-only.
+- No memories, no pinning or renaming UI.
