@@ -30,7 +30,8 @@ bool OpenRouterClient::isStreaming() const
     return m_reply != nullptr;
 }
 
-void OpenRouterClient::sendChat(const QString &apiKey, const QString &model, const QJsonArray &messages)
+void OpenRouterClient::sendChat(const QString &apiKey, const QString &model,
+                                const QJsonArray &messages, const QJsonArray &tools)
 {
     if (isStreaming())
         return;
@@ -40,6 +41,7 @@ void OpenRouterClient::sendChat(const QString &apiKey, const QString &model, con
     m_networkError.clear();
     m_done = false;
     m_cancelled = false;
+    resetToolCalls();
 
     const QString endpoint = qEnvironmentVariable(
         "ASSISTANT_OPENROUTER_URL",
@@ -49,6 +51,10 @@ void OpenRouterClient::sendChat(const QString &apiKey, const QString &model, con
     payload.insert(QStringLiteral("model"), model);
     payload.insert(QStringLiteral("messages"), messages);
     payload.insert(QStringLiteral("stream"), true);
+    if (!tools.isEmpty()) {
+        payload.insert(QStringLiteral("tools"), tools);
+        payload.insert(QStringLiteral("tool_choice"), QStringLiteral("auto"));
+    }
     const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
 
     QNetworkRequest request{QUrl(endpoint)};
@@ -126,6 +132,17 @@ void OpenRouterClient::onFinished()
         return;
     }
 
+    if (!m_toolCalls.isEmpty()) {
+        const QNetworkReply::NetworkError pendingError = m_reply->error();
+        const int pendingStatus =
+            m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (pendingError == QNetworkReply::NoError
+            && (pendingStatus == 0 || pendingStatus == 200)) {
+            finishAccumulated();
+            return;
+        }
+    }
+
     if (netError != QNetworkReply::NoError || (httpStatus != 0 && httpStatus != 200)) {
         QString message = m_networkError;
         const QJsonObject obj = QJsonDocument::fromJson(rawBody).object();
@@ -185,11 +202,7 @@ void OpenRouterClient::handleLine(const QString &line)
 
     const QString payload = line.mid(5).trimmed();
     if (payload == QStringLiteral("[DONE]")) {
-        if (m_done)
-            return;
-        m_done = true;
-        emit streamFinished(m_accumulated);
-        cleanup();
+        finishAccumulated();
         return;
     }
 
@@ -228,7 +241,90 @@ void OpenRouterClient::handleLine(const QString &line)
                 emit contentDelta(text);
             }
         }
+
+        const QJsonArray toolCalls = delta.value(QStringLiteral("tool_calls")).toArray();
+        for (const QJsonValue &value : toolCalls) {
+            if (value.isObject())
+                mergeToolCall(value.toObject());
+            if (!m_reply)
+                return;
+        }
     }
+}
+
+void OpenRouterClient::resetToolCalls()
+{
+    m_toolCalls.clear();
+}
+
+void OpenRouterClient::mergeToolCall(const QJsonObject &fragment)
+{
+    const QJsonValue indexValue = fragment.value(QStringLiteral("index"));
+    if (!indexValue.isDouble())
+        return;
+    const int index = indexValue.toInt(-1);
+    if (index < 0)
+        return;
+
+    QJsonObject call = m_toolCalls.value(index);
+
+    const QString id = fragment.value(QStringLiteral("id")).toString();
+    if (!id.isEmpty())
+        call.insert(QStringLiteral("id"), id);
+
+    const QString type = fragment.value(QStringLiteral("type")).toString();
+    if (!type.isEmpty())
+        call.insert(QStringLiteral("type"), type);
+
+    const QJsonObject functionFragment = fragment.value(QStringLiteral("function")).toObject();
+    if (!functionFragment.isEmpty()) {
+        QJsonObject function = call.value(QStringLiteral("function")).toObject();
+
+        const QString name = functionFragment.value(QStringLiteral("name")).toString();
+        if (!name.isEmpty())
+            function.insert(QStringLiteral("name"), name);
+
+        const QJsonValue arguments = functionFragment.value(QStringLiteral("arguments"));
+        if (arguments.isString()) {
+            // Arguments arrive split across chunks; they must be concatenated.
+            const QString existing = function.value(QStringLiteral("arguments")).toString();
+            function.insert(QStringLiteral("arguments"), existing + arguments.toString());
+        } else if (arguments.isObject()) {
+            function.insert(QStringLiteral("arguments"),
+                            QString::fromUtf8(QJsonDocument(arguments.toObject())
+                                                  .toJson(QJsonDocument::Compact)));
+        }
+
+        call.insert(QStringLiteral("function"), function);
+    }
+
+    m_toolCalls.insert(index, call);
+}
+
+QJsonArray OpenRouterClient::assembledToolCalls() const
+{
+    QJsonArray result;
+    for (auto it = m_toolCalls.cbegin(); it != m_toolCalls.cend(); ++it) {
+        QJsonObject call = it.value();
+        if (!call.contains(QStringLiteral("type")))
+            call.insert(QStringLiteral("type"), QStringLiteral("function"));
+        const QJsonObject function = call.value(QStringLiteral("function")).toObject();
+        call.insert(QStringLiteral("function"), function);
+        result.append(call);
+    }
+    return result;
+}
+
+void OpenRouterClient::finishAccumulated()
+{
+    if (m_done)
+        return;
+    m_done = true;
+    if (m_toolCalls.isEmpty())
+        emit streamFinished(m_accumulated);
+    else
+        emit toolCallsReady(m_accumulated, assembledToolCalls());
+    cleanup();
 }
 
 void OpenRouterClient::fail(const QString &message)
@@ -248,4 +344,5 @@ void OpenRouterClient::cleanup()
         m_reply = nullptr;
     }
     m_buffer.clear();
+    resetToolCalls();
 }
