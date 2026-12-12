@@ -14,8 +14,7 @@ find_package(KF6ColorScheme REQUIRED)
 find_package(KF6Wallet REQUIRED)
 qt_standard_project_setup()
 
-qt_add_executable(assistant
-    src/main.cpp
+set(ASSISTANT_SOURCES
     src/MainWindow.h
     src/MainWindow.cpp
     src/Settings.h
@@ -75,6 +74,11 @@ qt_add_executable(assistant
     src/ThreadItemDelegate.cpp
 )
 
+qt_add_executable(assistant
+    src/main.cpp
+    ${ASSISTANT_SOURCES}
+)
+
 qt_add_resources(assistant "assistant_ui" PREFIX "/" FILES resources/assistantui.rc)
 qt_add_resources(assistant "assistant_tools" PREFIX "/tools" BASE resources/tools
     FILES resources/tools/kagi_extract.js resources/tools/readability.js
@@ -85,6 +89,21 @@ target_link_libraries(assistant PRIVATE Qt6::Widgets Qt6::Network Qt6::Sql Qt6::
 
 install(TARGETS assistant RUNTIME DESTINATION bin)
 install(FILES resources/assistant.desktop DESTINATION share/applications)
+
+option(ASSISTANT_BUILD_SCREENSHOTS "Build the documentation screenshot generator" OFF)
+
+if(ASSISTANT_BUILD_SCREENSHOTS)
+    qt_add_executable(assistant_screenshots
+        tools/Screenshots.cpp
+        ${ASSISTANT_SOURCES}
+    )
+    qt_add_resources(assistant_screenshots "assistant_ui" PREFIX "/" FILES resources/assistantui.rc)
+    target_include_directories(assistant_screenshots PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(assistant_screenshots PRIVATE
+        Qt6::Widgets Qt6::Network Qt6::Sql Qt6::WebEngineWidgets
+        KF6::ConfigWidgets KF6::XmlGui KF6::CoreAddons KF6::ConfigCore
+        KF6::WidgetsAddons KF6::ColorScheme KF6::Wallet)
+endif()
 
 enable_testing()
 
