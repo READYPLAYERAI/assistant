@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "SecretStore.h"
 
 #include <QDir>
 #include <QFile>
@@ -49,6 +50,14 @@ QString configFilePath()
     return path;
 }
 
+const QString kApiKeyEntry = QStringLiteral("openrouter-api-key");
+
+QString plaintextWarning(const QString &configPath)
+{
+    return QStringLiteral("The API key is stored unencrypted in %1 because no KWallet wallet is available.")
+        .arg(configPath);
+}
+
 } // namespace
 
 Settings &Settings::instance()
@@ -60,21 +69,55 @@ Settings &Settings::instance()
 Settings::Settings()
     : m_settings(configFilePath(), QSettings::IniFormat)
 {
+    migratePlaintextKey();
+}
+
+void Settings::migratePlaintextKey()
+{
+    const QString stored = m_settings.value(QStringLiteral("api/key")).toString();
+    if (stored.isEmpty())
+        return;
+
+    if (!SecretStore::isAvailable()) {
+        m_keyStorageWarning = plaintextWarning(m_settings.fileName());
+        return;
+    }
+
+    QString error;
+    if (!SecretStore::write(kApiKeyEntry, stored, &error)) {
+        m_keyStorageWarning = plaintextWarning(m_settings.fileName());
+        return;
+    }
+
+    m_settings.remove(QStringLiteral("api/key"));
+    m_settings.sync();
+    m_keyInKeyring = true;
+    m_cachedKey = stored;
+    m_keyCacheValid = true;
 }
 
 QString Settings::apiKey() const
 {
-    if (rememberKey()) {
-        const QString stored = m_settings.value(QStringLiteral("api/key")).toString();
-        if (!stored.isEmpty())
-            return stored;
+    if (!m_sessionKey.isEmpty() || !rememberKey())
+        return m_sessionKey;
+
+    if (!SecretStore::isAvailable())
+        return m_settings.value(QStringLiteral("api/key")).toString();
+
+    if (!m_keyCacheValid) {
+        m_cachedKey = SecretStore::read(kApiKeyEntry);
+        if (m_cachedKey.isEmpty())
+            m_cachedKey = m_settings.value(QStringLiteral("api/key")).toString();
+        m_keyCacheValid = true;
     }
-    return m_sessionKey;
+    return m_cachedKey;
 }
 
 void Settings::setApiKey(const QString &key)
 {
     m_sessionKey = key;
+    m_cachedKey.clear();
+    m_keyCacheValid = false;
 }
 
 QString Settings::model() const
@@ -98,14 +141,94 @@ void Settings::setRememberKey(bool remember)
     m_settings.setValue(QStringLiteral("api/rememberKey"), remember);
 }
 
+bool Settings::searchEnabled() const
+{
+    return m_settings.value(QStringLiteral("search/enabled"), true).toBool();
+}
+
+void Settings::setSearchEnabled(bool enabled)
+{
+    m_settings.setValue(QStringLiteral("search/enabled"), enabled);
+}
+
+bool Settings::fsToolsEnabled() const
+{
+    return m_settings.value(QStringLiteral("tools/filesystemEnabled"), true).toBool();
+}
+
+void Settings::setFsToolsEnabled(bool enabled)
+{
+    m_settings.setValue(QStringLiteral("tools/filesystemEnabled"), enabled);
+}
+
+QString Settings::searchProvider() const
+{
+    const QString v = m_settings.value(QStringLiteral("search/provider")).toString().trimmed();
+    return v.isEmpty() ? QStringLiteral("kagi") : v;
+}
+
+void Settings::setSearchProvider(const QString &provider)
+{
+    m_settings.setValue(QStringLiteral("search/provider"), provider.trimmed());
+}
+
+int Settings::searchNumResults() const
+{
+    return qBound(1, m_settings.value(QStringLiteral("search/numResults"), 5).toInt(), 10);
+}
+
+void Settings::setSearchNumResults(int results)
+{
+    m_settings.setValue(QStringLiteral("search/numResults"), qBound(1, results, 10));
+}
+
+bool Settings::searchFetchContent() const
+{
+    return m_settings.value(QStringLiteral("search/fetchContent"), false).toBool();
+}
+
+void Settings::setSearchFetchContent(bool fetchContent)
+{
+    m_settings.setValue(QStringLiteral("search/fetchContent"), fetchContent);
+}
+
+bool Settings::keyInKeyring() const
+{
+    return m_keyInKeyring;
+}
+
+QString Settings::keyStorageWarning() const
+{
+    return m_keyStorageWarning;
+}
+
 void Settings::save()
 {
     m_settings.setValue(QStringLiteral("api/model"), model());
     m_settings.setValue(QStringLiteral("api/rememberKey"), rememberKey());
-    if (rememberKey() && !m_sessionKey.isEmpty())
-        m_settings.setValue(QStringLiteral("api/key"), m_sessionKey);
-    if (!rememberKey())
+
+    if (rememberKey()) {
+        if (!m_sessionKey.isEmpty()) {
+            QString error;
+            if (SecretStore::isAvailable()
+                && SecretStore::write(kApiKeyEntry, m_sessionKey, &error)) {
+                m_settings.remove(QStringLiteral("api/key"));
+                m_keyInKeyring = true;
+                m_keyStorageWarning.clear();
+            } else {
+                m_settings.setValue(QStringLiteral("api/key"), m_sessionKey);
+                m_keyInKeyring = false;
+                m_keyStorageWarning = plaintextWarning(m_settings.fileName());
+            }
+        }
+    } else {
         m_settings.remove(QStringLiteral("api/key"));
+        if (SecretStore::isAvailable())
+            SecretStore::remove(kApiKeyEntry);
+        m_keyInKeyring = false;
+        m_keyStorageWarning.clear();
+    }
+
     m_settings.sync();
 
     const QString path = m_settings.fileName();
