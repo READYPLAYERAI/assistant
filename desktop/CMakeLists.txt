@@ -52,6 +52,10 @@ set(ASSISTANT_SOURCES
     src/UnitConvertTool.cpp
     src/CurrencyTool.h
     src/CurrencyTool.cpp
+    src/TimeTool.h
+    src/TimeTool.cpp
+    src/WeatherTool.h
+    src/WeatherTool.cpp
     src/SecretStore.h
     src/SecretStore.cpp
     src/OpenRouterClient.h
@@ -185,3 +189,14 @@ target_include_directories(assistant_calc_test PRIVATE ${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(assistant_calc_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 
 add_test(NAME calc COMMAND assistant_calc_test)
+
+qt_add_executable(assistant_timeweather_test
+    tests/TimeWeatherToolsTest.cpp
+    src/TimeTool.cpp
+    src/WeatherTool.cpp
+)
+
+target_include_directories(assistant_timeweather_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_timeweather_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+
+add_test(NAME timeweather COMMAND assistant_timeweather_test)

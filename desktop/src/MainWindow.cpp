@@ -16,8 +16,10 @@
 #include "KagiSearchProvider.h"
 #include "ListDirTool.h"
 #include "ReadFileTool.h"
+#include "TimeTool.h"
 #include "ToolRunner.h"
 #include "UnitConvertTool.h"
+#include "WeatherTool.h"
 #include "WebSearchTool.h"
 
 #include <KAboutApplicationDialog>
@@ -605,6 +607,8 @@ void MainWindow::refreshTools()
     m_tools->addTool(std::make_unique<CalculatorTool>());
     m_tools->addTool(std::make_unique<UnitConvertTool>());
     m_tools->addTool(std::make_unique<CurrencyTool>());
+    m_tools->addTool(std::make_unique<TimeTool>());
+    m_tools->addTool(std::make_unique<WeatherTool>());
     if (Settings::instance().searchEnabled()) {
         KagiSearchProvider *provider = searchProvider();
         m_tools->addTool(std::make_unique<WebSearchTool>(provider));

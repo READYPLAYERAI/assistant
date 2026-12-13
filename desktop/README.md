@@ -82,15 +82,17 @@ Paths may be absolute, `~`-relative or relative to `$HOME`, and every path must 
 
 The tools are strictly read-only: nothing is written, renamed, moved or deleted, and no shell is executed. Implementation lives in `src/ListDirTool.cpp`, `src/ReadFileTool.cpp`, `src/GlobTool.cpp` and `src/GrepTool.cpp`; results are capped and truncated with an explicit marker. Because they are read-only, several filesystem calls in one turn run concurrently.
 
-## Calculator, units and currency
+## Calculator, units, currency, time and weather
 
-Three always-on, read-only tools let the model do arithmetic and conversions instead of guessing. They need no extra package, no API key and no sign-in.
+Five always-on, read-only tools let the model do arithmetic, conversions, date math and weather lookups instead of guessing. They need no extra package, no API key and no sign-in; the currency and weather tools use the network.
 
 - `calculate(expression)` — evaluates an arithmetic expression and returns the number. Supports `+ - * / % ^`, parentheses, factorial (`5!`), percent (`50% of 200`), the constants `pi`, `e` and `tau`, hex (`0x1F`) and binary (`0b1010`) literals, and the functions `sqrt`, `cbrt`, `abs`, `ln`, `log`, `log2`, `exp`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `round`, `floor`, `ceil`, `mod`, `pow`, `min` and `max`. Trigonometry uses radians.
 - `convert_units(value, from, to)` — converts between units in the length, mass, temperature, volume, area, speed, pressure, energy, power, time, data and angle categories. Unit names are case-insensitive and common aliases work, for example `10 km` to `mi`, `100 c` to `f`, `1 kg` to `lb`, `1 gal` to `l`, `1 byte` to `bit` or `180 deg` to `rad`.
 - `convert_currency(amount, from, to)` — converts between the major currencies published by the European Central Bank (USD, EUR, GBP, JPY, AUD, CAD, CHF, CNY, INR and others) using daily reference rates from [frankfurter.dev](https://frankfurter.dev). The result includes the rate and its reference date, for example `10 USD = 9.19 EUR (1 USD = 0.91912 EUR; ECB reference, 2026-12-09)`. Rates are cached in memory for six hours. This tool needs internet access but no API key; if a currency is not covered, the model can fall back to `web_search` when that is enabled.
+- `now(operation?, timezone?, date?, end_date?, amount?, unit?)` — reports the current date and time in a timezone and performs date arithmetic. `operation` is `current` (default), `difference` (signed days from `date` to `end_date`) or `add`; `timezone` is an IANA id such as `Europe/Berlin`, or `local`/`UTC`; `date` and `end_date` are `YYYY-MM-DD`; `add` takes `amount` and `unit` (`days`, `weeks`, `months`, `years`). For example `now(operation="difference", date="2026-12-13", end_date="2026-12-25")` returns `12 days`. This tool needs no network access.
+- `weather(location, days?, units?)` — reports the current weather and a daily forecast from [Open-Meteo](https://open-meteo.com), for example `weather("Berlin")` or `weather("Paris, France", 3)`. `days` is the number of forecast days including today (1–7, default 1) and `units` is `metric` (default, °C and km/h) or `imperial` (°F and mph). It needs internet access but no API key.
 
-The three tools are always on, never mutate anything, and the calculator and unit converter need no network access. Because they are read-only, several calls in one turn run concurrently.
+The five tools are always on and never mutate anything; the calculator, unit converter and time tool need no network access. Because they are read-only, several calls in one turn run concurrently.
 
 The same operations are available from the terminal:
 
@@ -98,6 +100,8 @@ The same operations are available from the terminal:
 ./build/assistant --probe-calc "2 + 2 * 3"
 ./build/assistant --probe-units 10 km mi
 ./build/assistant --probe-currency 10 USD EUR
+./build/assistant --probe-now Europe/Berlin
+./build/assistant --probe-weather "Berlin" --weather-days 3
 ```
 
 Exit code `0` means success and `1` means failure.
@@ -190,7 +194,7 @@ This installs the `assistant` binary to `~/.local/bin` and the desktop entry to 
 
 - Plain text only: no markdown, HTML, or code highlighting. Links are clickable, but the transcript is still plain text with no rich-text rendering.
 - No token or cost display, and no attachments.
-- The model can only call read-only tools: `web_search`, `fetch_page`, `list_dir`, `read_file`, `glob`, `grep`, `calculate`, `convert_units` and `convert_currency`. There are no write, rename, move or delete tools, no shell, and no arbitrary code execution.
+- The model can only call read-only tools: `web_search`, `fetch_page`, `list_dir`, `read_file`, `glob`, `grep`, `calculate`, `convert_units`, `convert_currency`, `now` and `weather`. There are no write, rename, move or delete tools, no shell, and no arbitrary code execution.
 - Search is Kagi-only; the provider interface exists but no other engines are implemented.
 - Read-only tool batches run concurrently, up to 8 at a time; a batch containing an unknown or non-concurrency-safe tool falls back to sequential execution.
 - There is currently no cap on the number of tool rounds per turn. The model decides when to stop researching; press `Esc` to interrupt a turn that keeps going.

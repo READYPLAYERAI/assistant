@@ -18,9 +18,11 @@
 #include "KagiLoginDialog.h"
 #include "KagiSearchProvider.h"
 #include "MainWindow.h"
+#include "TimeTool.h"
 #include "Tool.h"
 #include "UnitConvertTool.h"
 #include "WebSearchTool.h"
+#include "WeatherTool.h"
 
 namespace {
 
@@ -173,6 +175,23 @@ int main(int argc, char *argv[])
         QStringLiteral("probe-calc"),
         QStringLiteral("Evaluate an arithmetic expression and print the result, then exit."),
         QStringLiteral("expression"));
+    QCommandLineOption probeNow(
+        QStringLiteral("probe-now"),
+        QStringLiteral("Print the current date/time for a timezone (IANA id, \"local\" or "
+                       "\"UTC\"), then exit."),
+        QStringLiteral("timezone"));
+    QCommandLineOption probeWeather(
+        QStringLiteral("probe-weather"),
+        QStringLiteral("Fetch the current weather and a daily forecast for a location, then exit."),
+        QStringLiteral("location"));
+    QCommandLineOption weatherDays(
+        QStringList{QStringLiteral("weather-days")},
+        QStringLiteral("Number of forecast days for --probe-weather (1-7, default 1)."),
+        QStringLiteral("days"),
+        QStringLiteral("1"));
+    QCommandLineOption weatherImperial(
+        QStringLiteral("weather-imperial"),
+        QStringLiteral("Use imperial units for --probe-weather."));
     QCommandLineOption probeUnits(
         QStringLiteral("probe-units"),
         QStringLiteral("Convert units from the terminal: --probe-units <value> <from> <to>."));
@@ -181,7 +200,8 @@ int main(int argc, char *argv[])
         QStringLiteral("Convert currency from the terminal: --probe-currency <amount> <from> <to>."));
 
     parser.addOptions(
-        {probeSearch, probeCount, probeContentFlag, probeContent, probeCalc, probeUnits, probeCurrency});
+        {probeSearch, probeCount, probeContentFlag, probeContent, probeCalc, probeNow, probeWeather,
+         weatherDays, weatherImperial, probeUnits, probeCurrency});
     parser.process(app);
 
     if (parser.isSet(probeSearch) || parser.isSet(probeContent))
@@ -192,6 +212,25 @@ int main(int argc, char *argv[])
         QJsonObject arguments;
         arguments.insert(QStringLiteral("expression"), parser.value(probeCalc));
         return runSimpleProbe(tool, arguments, 5000);
+    }
+
+    if (parser.isSet(probeNow)) {
+        TimeTool tool;
+        QJsonObject arguments;
+        const QString timezone = parser.value(probeNow).trimmed();
+        if (!timezone.isEmpty())
+            arguments.insert(QStringLiteral("timezone"), timezone);
+        return runSimpleProbe(tool, arguments, 5000);
+    }
+
+    if (parser.isSet(probeWeather)) {
+        WeatherTool tool;
+        QJsonObject arguments;
+        arguments.insert(QStringLiteral("location"), parser.value(probeWeather));
+        arguments.insert(QStringLiteral("days"), parser.value(weatherDays).toInt());
+        if (parser.isSet(weatherImperial))
+            arguments.insert(QStringLiteral("units"), QStringLiteral("imperial"));
+        return runSimpleProbe(tool, arguments, 25000);
     }
 
     if (parser.isSet(probeUnits) || parser.isSet(probeCurrency)) {
