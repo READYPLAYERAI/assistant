@@ -6,6 +6,7 @@
 #include <KXmlGuiWindow>
 
 #include <QJsonArray>
+#include <QTimer>
 
 class BrowserEngine;
 class KagiSearchProvider;
@@ -42,6 +43,7 @@ private slots:
     void onStreamStarted();
     void onContentDelta(const QString &text);
     void onStreamFinished(const QString &fullText);
+    void flushStreamWrite();
     void onStreamFailed(const QString &errorMessage);
     void onToolCallsReady(const QString &assistantText, const QJsonArray &toolCalls);
     void onToolFinished(const QString &callId, const QString &name, const ToolResult &result);
@@ -105,6 +107,7 @@ private:
     QString m_streamThreadId;
     QString m_streamMessageId;
     QString m_streamBuffer;
+    QTimer *m_streamWriteTimer = nullptr;
     bool m_storeOpen = false;
 
     OpenRouterClient *m_client = nullptr;

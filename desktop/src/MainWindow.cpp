@@ -298,6 +298,11 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_client, &OpenRouterClient::streamFinished, this, &MainWindow::onStreamFinished);
     connect(m_client, &OpenRouterClient::streamFailed, this, &MainWindow::onStreamFailed);
 
+    m_streamWriteTimer = new QTimer(this);
+    m_streamWriteTimer->setSingleShot(true);
+    m_streamWriteTimer->setInterval(500);
+    connect(m_streamWriteTimer, &QTimer::timeout, this, &MainWindow::flushStreamWrite);
+
     m_tools = new ToolRunner(this);
     connect(m_tools, &ToolRunner::toolFinished, this, &MainWindow::onToolFinished);
     connect(m_tools, &ToolRunner::batchFinished, this, &MainWindow::onToolBatchFinished);
@@ -726,6 +731,7 @@ void MainWindow::continueTurn()
 
 void MainWindow::finishTurn()
 {
+    m_streamWriteTimer->stop();
     m_stopRequested = false;
     m_toolCancelled = false;
     m_toolRound = 0;
@@ -817,14 +823,15 @@ void MainWindow::onContentDelta(const QString &text)
     if (m_streamThreadId == m_activeThreadId)
         m_transcript->appendStreamingDelta(text);
 
-    if (m_storeOpen && !m_streamMessageId.isEmpty())
-        m_store.updateMessageText(m_streamMessageId, m_streamBuffer);
+    if (m_storeOpen && !m_streamMessageId.isEmpty() && !m_streamWriteTimer->isActive())
+        m_streamWriteTimer->start();
 }
 
 void MainWindow::onStreamFinished(const QString &fullText)
 {
     const bool stopped = m_stopRequested;
     const QString finalText = fullText.trimmed().isEmpty() ? m_streamBuffer : fullText;
+    m_streamWriteTimer->stop();
 
     if (m_storeOpen && !m_streamMessageId.isEmpty()) {
         if (!finalText.isEmpty())
@@ -834,8 +841,12 @@ void MainWindow::onStreamFinished(const QString &fullText)
                                          : QStringLiteral("complete"));
     }
 
-    if (m_streamThreadId == m_activeThreadId)
-        m_transcript->setMessages(m_store.messages(m_activeThreadId));
+    if (m_streamThreadId == m_activeThreadId) {
+        if (!stopped && finalText == m_streamBuffer)
+            m_transcript->finalizeStreaming();
+        else
+            m_transcript->setMessages(m_store.messages(m_streamThreadId));
+    }
 
     m_stopRequested = false;
     m_streamThreadId.clear();
@@ -847,8 +858,16 @@ void MainWindow::onStreamFinished(const QString &fullText)
     reloadThreadList();
 }
 
+void MainWindow::flushStreamWrite()
+{
+    if (!m_storeOpen || m_streamMessageId.isEmpty() || m_streamBuffer.isEmpty())
+        return;
+    m_store.updateMessageText(m_streamMessageId, m_streamBuffer);
+}
+
 void MainWindow::onStreamFailed(const QString &message)
 {
+    m_streamWriteTimer->stop();
     const bool cancelled = (message == QStringLiteral("Cancelled"));
 
     if (m_storeOpen && !m_streamMessageId.isEmpty()) {

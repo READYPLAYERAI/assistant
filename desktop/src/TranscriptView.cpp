@@ -5,11 +5,11 @@
 #include <KColorScheme>
 
 #include <QFont>
+#include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QJsonDocument>
 #include <QJsonValue>
-#include <QRegularExpression>
 #include <QScrollBar>
 #include <QTextBlockFormat>
 #include <QTextBrowser>
@@ -19,6 +19,7 @@
 
 namespace {
 constexpr int kToolLineMaxChars = 100;
+constexpr int kMaxRenderedMessages = 120;
 
 QString truncate(const QString &text, int budget)
 {
@@ -36,6 +37,10 @@ TranscriptView::TranscriptView(QWidget *parent)
     : QTextBrowser(parent)
 {
     setReadOnly(true);
+    document()->setUndoRedoEnabled(false);
+    m_flushTimer.setSingleShot(true);
+    m_flushTimer.setInterval(33);
+    connect(&m_flushTimer, &QTimer::timeout, this, &TranscriptView::flushStreaming);
     setCursorWidth(0);
     setOpenExternalLinks(true);
     setFrameShape(QFrame::NoFrame);
@@ -92,6 +97,32 @@ void TranscriptView::prepare()
     m_bodyFormat = QTextCharFormat();
     m_bodyFormat.setForeground(m_normal);
     m_bodyFormat.setFontWeight(QFont::Normal);
+
+    m_theme.contX = m_contX;
+    m_theme.base = font();
+
+    m_theme.bold = font();
+    m_theme.bold.setBold(true);
+    m_theme.italic = font();
+    m_theme.italic.setItalic(true);
+    m_theme.boldItalic = font();
+    m_theme.boldItalic.setBold(true);
+    m_theme.boldItalic.setItalic(true);
+
+    m_theme.mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    if (m_theme.base.pointSizeF() > 0)
+        m_theme.mono.setPointSizeF(m_theme.base.pointSizeF());
+
+    m_theme.normal = m_normal;
+    m_theme.dim = m_dim;
+    m_theme.link = m_link;
+    m_theme.negative = m_negative;
+
+    QColor codeBackground = pal.color(QPalette::Active, QPalette::AlternateBase);
+    if (!codeBackground.isValid())
+        codeBackground = pal.color(QPalette::Active, QPalette::Base);
+    m_theme.codeBackground = codeBackground;
+    m_theme.ruleColor = m_dim;
 }
 
 QTextCursor TranscriptView::beginBlock(const QTextBlockFormat &format)
@@ -316,48 +347,19 @@ void TranscriptView::renderMessage(const MessageRecord &message)
     c.insertText(QStringLiteral("| "));
     c.setCharFormat(bodyFormat);
 
-    insertBody(c, message, bodyFormat);
+    insertMarkdownBody(c, message);
     insertStatusSuffix(c, message, dimFormat);
     if (!toolCalls.isEmpty())
         renderPendingToolLines(message, toolCalls);
 }
 
-void TranscriptView::insertBody(QTextCursor &cursor, const MessageRecord &message,
-                                const QTextCharFormat &bodyFormat)
+void TranscriptView::insertMarkdownBody(QTextCursor &cursor, const MessageRecord &message)
 {
-    static const QRegularExpression urlRe(QStringLiteral("https?://[^\\s<>]+"));
-
-    QTextCharFormat linkFormat = bodyFormat;
-    linkFormat.setAnchor(true);
-    linkFormat.setForeground(m_link);
-    linkFormat.setFontUnderline(true);
-
-    const QStringList lines = message.text.split(QLatin1Char('\n'));
-    for (int i = 0; i < lines.size(); ++i) {
-        if (i > 0) {
-            cursor.insertBlock(m_continuationFormat);
-            cursor.setCharFormat(bodyFormat);
-        }
-
-        const QString &line = lines.at(i);
-        int pos = 0;
-        QRegularExpressionMatchIterator it = urlRe.globalMatch(line);
-        while (it.hasNext()) {
-            const QRegularExpressionMatch match = it.next();
-            const int start = match.capturedStart();
-            if (start > pos)
-                cursor.insertText(line.mid(pos, start - pos));
-
-            const QString url = match.captured();
-            linkFormat.setAnchorHref(url);
-            cursor.setCharFormat(linkFormat);
-            cursor.insertText(url);
-            cursor.setCharFormat(bodyFormat);
-            pos = match.capturedEnd();
-        }
-        if (pos < line.size())
-            cursor.insertText(line.mid(pos));
-    }
+    const QVector<md::Block> blocks = md::parse(message.text);
+    const bool reuseCurrentBlock = !blocks.isEmpty()
+                                   && blocks.first().kind == md::BlockKind::Paragraph
+                                   && blocks.first().quoteLevel == 0;
+    md::render(cursor, blocks, m_theme, reuseCurrentBlock);
 }
 
 void TranscriptView::insertStatusSuffix(QTextCursor &cursor, const MessageRecord &message,
@@ -385,10 +387,22 @@ void TranscriptView::insertStatusSuffix(QTextCursor &cursor, const MessageRecord
 
 void TranscriptView::setMessages(const QVector<MessageRecord> &messages)
 {
+    m_flushTimer.stop();
     document()->clear();
     m_hasContent = false;
     m_placeholderVisible = false;
     m_streaming = false;
+    m_streamSource.clear();
+    m_committedOffset = 0;
+    m_scanOffset = 0;
+    m_boundary = 0;
+    m_fenceOpen = false;
+    m_fenceChar = QChar();
+    m_haveNonBlank = false;
+    m_lastNonBlank = QString();
+    m_inlineBody = true;
+    m_caretInserted = false;
+    m_committedDocPos = 0;
     m_lastDate = QDate();
     m_toolCallLabels.clear();
     m_resolvedToolCalls.clear();
@@ -406,14 +420,28 @@ void TranscriptView::setMessages(const QVector<MessageRecord> &messages)
             m_resolvedToolCalls.insert(message.toolCallId);
     }
 
-    for (const MessageRecord &message : messages)
-        renderMessage(message);
+    for (int i = qMax(0, messages.size() - kMaxRenderedMessages); i < messages.size(); ++i)
+        renderMessage(messages.at(i));
 
     verticalScrollBar()->setValue(verticalScrollBar()->maximum());
 }
 
 void TranscriptView::beginStreaming(const MessageRecord &message)
 {
+    m_flushTimer.stop();
+    m_streaming = false;
+    m_streamSource.clear();
+    m_committedOffset = 0;
+    m_scanOffset = 0;
+    m_boundary = 0;
+    m_fenceOpen = false;
+    m_fenceChar = QChar();
+    m_haveNonBlank = false;
+    m_lastNonBlank = QString();
+    m_inlineBody = true;
+    m_caretInserted = false;
+    m_committedDocPos = 0;
+
     if (m_placeholderVisible) {
         document()->clear();
         m_hasContent = false;
@@ -423,20 +451,21 @@ void TranscriptView::beginStreaming(const MessageRecord &message)
 
     prepare();
 
+    m_streaming = true;
+    m_streamSource = message.text;
+
     MessageRecord copy = message;
+    copy.text.clear();
     copy.status = QStringLiteral("complete");
     renderMessage(copy);
 
-    QTextCursor c(document());
-    c.movePosition(QTextCursor::End);
-    QTextCharFormat f;
-    f.setForeground(m_dim);
-    c.setCharFormat(f);
-    c.insertText(QStringLiteral("▍"));
+    m_bodyStartPos = document()->characterCount() - 1;
+    m_committedDocPos = m_bodyStartPos;
 
-    m_streamInsert = c;
-    m_streamInsert.movePosition(QTextCursor::Left);
-    m_streaming = true;
+    appendCaret();
+
+    if (!m_streamSource.isEmpty())
+        flushStreaming();
 
     verticalScrollBar()->setValue(verticalScrollBar()->maximum());
 }
@@ -445,21 +474,187 @@ void TranscriptView::appendStreamingDelta(const QString &text)
 {
     if (!m_streaming)
         return;
+    m_streamSource += text;
+    scheduleStreamingFlush();
+}
 
-    const bool atBottom = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - 4;
+void TranscriptView::scheduleStreamingFlush()
+{
+    if (!m_flushTimer.isActive())
+        m_flushTimer.start();
+}
 
-    const QStringList parts = text.split(QLatin1Char('\n'));
-    for (int i = 0; i < parts.size(); ++i) {
-        if (i > 0) {
-            m_streamInsert.insertBlock(m_continuationFormat);
-            m_streamInsert.setCharFormat(m_bodyFormat);
+void TranscriptView::removeCaret()
+{
+    if (!m_caretInserted)
+        return;
+
+    QTextCursor cursor(document());
+    const int last = document()->characterCount() - 1;
+    if (last < 1)
+        return;
+    cursor.setPosition(last - 1);
+    cursor.setPosition(last, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    m_caretInserted = false;
+
+    if (m_committedDocPos > document()->characterCount() - 1)
+        m_committedDocPos = document()->characterCount() - 1;
+}
+
+void TranscriptView::appendCaret()
+{
+    if (m_caretInserted)
+        return;
+
+    QTextCursor cursor(document());
+    cursor.movePosition(QTextCursor::End);
+    QTextCharFormat f;
+    f.setForeground(m_dim);
+    cursor.setCharFormat(f);
+    cursor.insertText(QStringLiteral("▍"));
+    m_streamInsert = cursor;
+    m_streamInsert.movePosition(QTextCursor::Left);
+    m_caretInserted = true;
+}
+
+void TranscriptView::scrollToBottomIfAtBottom(bool wasAtBottom)
+{
+    if (wasAtBottom)
+        verticalScrollBar()->setValue(verticalScrollBar()->maximum());
+}
+
+// Incremental boundary scan: only the newline-terminated lines that arrived since
+// m_scanOffset are analysed, with all fence/blank/last-non-blank state kept in members.
+// Already-scanned text must never be re-read.
+int TranscriptView::findSafeBoundary(const QString &source)
+{
+    const int size = source.size();
+    int lineStart = m_scanOffset;
+    for (int i = m_scanOffset; i < size; ++i) {
+        if (source.at(i) != QLatin1Char('\n'))
+            continue;
+
+        const QString line = source.mid(lineStart, i - lineStart);
+        const QString trimmed = line.trimmed();
+
+        QChar marker;
+        if (trimmed.startsWith(QStringLiteral("```")))
+            marker = QLatin1Char('`');
+        else if (trimmed.startsWith(QStringLiteral("~~~")))
+            marker = QLatin1Char('~');
+
+        if (!marker.isNull()) {
+            if (!m_fenceOpen) {
+                m_fenceOpen = true;
+                m_fenceChar = marker;
+            } else if (marker == m_fenceChar) {
+                m_fenceOpen = false;
+            }
         }
-        m_streamInsert.setCharFormat(m_bodyFormat);
-        m_streamInsert.insertText(parts.at(i));
+
+        if (trimmed.isEmpty()) {
+            if (!m_fenceOpen && m_haveNonBlank) {
+                bool reject = m_lastNonBlank.startsWith(QLatin1Char('|'));
+                if (!reject && m_lastNonBlank.size() >= 3) {
+                    reject = true;
+                    for (const QChar ch : m_lastNonBlank) {
+                        if (ch != QLatin1Char('-') && ch != QLatin1Char('*')
+                            && ch != QLatin1Char('_')) {
+                            reject = false;
+                            break;
+                        }
+                    }
+                }
+                if (!reject)
+                    m_boundary = qMax(m_boundary, qMin(i + 1, size));
+            }
+        } else if (!m_fenceOpen) {
+            m_lastNonBlank = trimmed;
+            m_haveNonBlank = true;
+        }
+
+        lineStart = i + 1;
     }
 
-    if (atBottom)
-        verticalScrollBar()->setValue(verticalScrollBar()->maximum());
+    m_scanOffset = lineStart;
+    return m_boundary;
+}
+
+void TranscriptView::flushStreaming()
+{
+    if (!m_streaming || m_flushing)
+        return;
+    m_flushing = true;
+
+    const bool wasAtBottom = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - 4;
+    removeCaret();
+
+    const int boundary = findSafeBoundary(m_streamSource);
+
+    if (boundary > m_committedOffset) {
+        // 1. Drop the previously rendered (still mutable) tail.
+        QTextCursor kill(document());
+        kill.setPosition(m_committedDocPos);
+        kill.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+        kill.removeSelectedText();
+
+        // 2. Render the newly immutable slice in its place.
+        QTextCursor cursor(document());
+        cursor.setPosition(m_committedDocPos);      // == end of the committed region
+        const QVector<md::Block> committed =
+            md::parse(m_streamSource.mid(m_committedOffset, boundary - m_committedOffset));
+        md::render(cursor, committed, m_theme, m_inlineBody);
+        m_committedOffset = boundary;
+        m_inlineBody = false;
+
+        // 3. Remember where the next, still-mutable tail starts.
+        QTextCursor endCursor(document());
+        endCursor.movePosition(QTextCursor::End);
+        m_committedDocPos = endCursor.position();
+    }
+
+    // 4. Re-render the tail: everything after the committed offset.
+    {
+        QTextCursor kill(document());
+        kill.setPosition(m_committedDocPos);
+        kill.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+        kill.removeSelectedText();
+
+        QTextCursor cursor(document());
+        cursor.setPosition(m_committedDocPos);
+        md::render(cursor, md::parse(m_streamSource.mid(m_committedOffset)), m_theme,
+                   m_inlineBody);
+    }
+
+    appendCaret();
+    m_flushing = false;
+    scrollToBottomIfAtBottom(wasAtBottom);
+
+    m_flushTimer.stop();
+}
+
+void TranscriptView::finalizeStreaming()
+{
+    if (!m_streaming)
+        return;
+    m_flushTimer.stop();
+    // commit everything that is left
+    removeCaret();
+    QTextCursor kill(document());
+    kill.setPosition(m_committedDocPos);
+    kill.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+    kill.removeSelectedText();
+    QTextCursor cursor(document());
+    cursor.setPosition(m_committedDocPos);
+    md::render(cursor, md::parse(m_streamSource.mid(m_committedOffset)), m_theme, m_inlineBody);
+    m_committedOffset = m_streamSource.size();
+    m_committedDocPos = document()->characterCount() - 1;
+    m_inlineBody = false;
+    m_streaming = false;
+    m_streamSource.clear();
+    m_committedOffset = 0;
+    verticalScrollBar()->setValue(verticalScrollBar()->maximum());
 }
 
 bool TranscriptView::isStreaming() const
@@ -469,6 +664,16 @@ bool TranscriptView::isStreaming() const
 
 void TranscriptView::appendMessage(const MessageRecord &message)
 {
+    if (m_streaming)
+        removeCaret();
+    m_flushTimer.stop();
+    m_streaming = false;
+    m_streamSource.clear();
+    m_committedOffset = 0;
+    m_inlineBody = true;
+    m_caretInserted = false;
+    m_committedDocPos = 0;
+
     if (m_placeholderVisible) {
         document()->clear();
         m_hasContent = false;
@@ -487,9 +692,21 @@ void TranscriptView::appendMessage(const MessageRecord &message)
 
 void TranscriptView::clearAll()
 {
+    m_flushTimer.stop();
     document()->clear();
     m_hasContent = false;
     m_streaming = false;
+    m_streamSource.clear();
+    m_committedOffset = 0;
+    m_scanOffset = 0;
+    m_boundary = 0;
+    m_fenceOpen = false;
+    m_fenceChar = QChar();
+    m_haveNonBlank = false;
+    m_lastNonBlank = QString();
+    m_inlineBody = true;
+    m_caretInserted = false;
+    m_committedDocPos = 0;
     m_lastDate = QDate();
     m_toolCallLabels.clear();
     prepare();

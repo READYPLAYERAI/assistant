@@ -129,10 +129,17 @@ The transcript is rendered in a fixed IRC-style format:
 - The nick is `you` for user messages, and the responding model id for assistant messages (the last path segment, elided with `…` when too long).
 - The nick column is fixed-width, so every message body starts at the same x and wrapped lines align under the body.
 - A dim centred date separator is inserted when the local date changes.
-- Real newlines inside a message are preserved, but there are no blank lines between messages.
+- Blank lines inside a message separate markdown blocks; there are no blank lines between messages.
 - `(stopped)`, `[error: …]` and `▍` (while streaming) are shown inline.
-- URLs are clickable and open in the default browser.
-- The transcript uses the system font and KDE palette colours; there is no markdown or HTML.
+- Links are clickable and open in the default browser; only `http://`, `https://` and `mailto:`
+  targets are linked, and bare `http(s)` URLs are autolinked.
+- Message bodies are rendered as GitHub-flavoured Markdown: headings, bold, italic,
+  strikethrough, inline code, fenced code blocks, links and bare-URL autolinks, ordered,
+  unordered and nested lists, task lists, block quotes and thematic breaks. Tables are rendered
+  as aligned text rows.
+- The transcript uses the system font and KDE palette colours, with code in the system fixed-width
+  font on a palette-derived background. The first paragraph of a message stays on the `HH:mm nick |`
+  line; every later block is indented under the body column.
 - Tool activity is shown as a single dim line per call, not the full results (the model receives the full text):
 
   ```
@@ -174,13 +181,13 @@ cmake --build desktop/build --target assistant_screenshots
 Run it against a seeded database, not your real chats; it grabs the main window, the archived
 view and the Configure dialog with `QWidget::grab()`.
 
-Run the store tests from `desktop/` with:
+Run the test suite from `desktop/` with:
 
 ```sh
 ctest --test-dir build --output-on-failure
 ```
 
-The tests use a temporary database and need no display.
+The tests use a temporary database and need no display. The suite covers the chat store, settings, the OpenRouter client, the tool runners, the filesystem and calculator tools, the time and weather tools, the Markdown parser and renderer, and the streaming transcript; the Markdown and transcript tests need `Qt6::Gui` resp. `Qt6::Widgets` and run with `QT_QPA_PLATFORM=offscreen`.
 
 ## Install (optional)
 
@@ -192,7 +199,16 @@ This installs the `assistant` binary to `~/.local/bin` and the desktop entry to 
 
 ## Current limitations
 
-- Plain text only: no markdown, HTML, or code highlighting. Links are clickable, but the transcript is still plain text with no rich-text rendering.
+- No syntax highlighting inside code blocks; they are monospace with a plain background.
+- Markdown tables are rendered as tab-aligned text rows rather than a real table widget, so cells
+  are single-line and column widths are computed from the widest cell in each column.
+- Images are not fetched or displayed; `![alt](url)` renders as a dim, clickable `[image: alt]`
+  placeholder.
+- Raw HTML tags written by the model are not rendered as HTML, but a small subset (for example
+  `<b>`, `<i>`) is interpreted by Qt's markdown importer as formatting. Only fenced code blocks keep
+  such text verbatim.
+- The transcript keeps the newest 120 messages rendered; older messages in a long thread are not
+  drawn, though they remain stored and are still sent to the model.
 - No token or cost display, and no attachments.
 - The model can only call read-only tools: `web_search`, `fetch_page`, `list_dir`, `read_file`, `glob`, `grep`, `calculate`, `convert_units`, `convert_currency`, `now` and `weather`. There are no write, rename, move or delete tools, no shell, and no arbitrary code execution.
 - Search is Kagi-only; the provider interface exists but no other engines are implemented.

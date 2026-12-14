@@ -74,6 +74,10 @@ set(ASSISTANT_SOURCES
     src/TimeFormat.cpp
     src/TranscriptView.h
     src/TranscriptView.cpp
+    src/MarkdownDocument.h
+    src/MarkdownDocument.cpp
+    src/MarkdownEmitter.h
+    src/MarkdownEmitter.cpp
     src/ThreadItemDelegate.h
     src/ThreadItemDelegate.cpp
 )
@@ -200,3 +204,31 @@ target_include_directories(assistant_timeweather_test PRIVATE ${CMAKE_CURRENT_SO
 target_link_libraries(assistant_timeweather_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 
 add_test(NAME timeweather COMMAND assistant_timeweather_test)
+
+qt_add_executable(assistant_markdown_test
+    tests/MarkdownTest.cpp
+    src/MarkdownDocument.cpp
+    src/MarkdownEmitter.cpp
+)
+
+target_include_directories(assistant_markdown_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_markdown_test PRIVATE Qt6::Gui Qt6::Test)
+
+add_test(NAME markdown COMMAND assistant_markdown_test)
+set_tests_properties(markdown PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(assistant_transcript_test
+    tests/TranscriptStreamTest.cpp
+    src/TranscriptView.cpp
+    src/TimeFormat.cpp
+    src/MarkdownDocument.cpp
+    src/MarkdownEmitter.cpp
+)
+
+target_include_directories(assistant_transcript_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_transcript_test PRIVATE
+    Qt6::Widgets Qt6::Sql Qt6::Test
+    KF6::CoreAddons KF6::ColorScheme KF6::WidgetsAddons)
+
+add_test(NAME transcript COMMAND assistant_transcript_test)
+set_tests_properties(transcript PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
