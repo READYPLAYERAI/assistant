@@ -106,6 +106,34 @@ The same operations are available from the terminal:
 
 Exit code `0` means success and `1` means failure.
 
+## Utility, clipboard, system and network tools
+
+Seven always-on, read-only tools cover text processing, regular expressions, diffing, the desktop clipboard, system information, network diagnostics and dictionary lookups. They are always on, read-only, need no API key and no sign-in, and write nothing; `net_diag` and `dictionary` need internet access, while the others work offline (clipboard access depends on the desktop session).
+
+- `text_codec(operation, text?)` — encodes, decodes or hashes text. `operation` is one of `base64_encode`, `base64_decode`, `url_encode`, `url_decode`, `hex_encode`, `hex_decode`, `sha256`, `sha1`, `sha512`, `md5` or `uuid`; `text` is required for every operation except `uuid`. For example `text_codec(operation="sha256", text="abc")` returns the SHA-256 digest of `abc`.
+- `regex(pattern, text, ignore_case?, multiline?, dotall?, max?)` — tests a regular expression and returns the matches with their 1-based line and column positions and their capture groups. `ignore_case`, `multiline` and `dotall` are booleans (default false), and `max` is the maximum number of matches to return (1–1000, default 100).
+- `diff(a?/a_path?, b?/b_path?)` — produces a unified diff with 3 lines of context. Provide exactly one of `a` (inline text) or `a_path` (a file), and exactly one of `b` or `b_path`. Files must be UTF-8 text inside `$HOME` or `/tmp`, at most 5 MiB and 2000 lines per side.
+- `clipboard_read()` — returns the current clipboard text, or `(clipboard is empty)` when there is no text. Very large content is truncated at 100 KiB. It is strictly read-only.
+- `sys_info(section?, limit?)` — reports system information. `section` is `all` (default), `os`, `uptime`, `cpu`, `memory`, `disk`, `battery` or `processes`; `all` emits os, uptime, cpu, memory, disk and battery. `limit` caps the number of process rows (1–100, default 20) and is only used by `processes`.
+- `net_diag(operation, host?, port?, url?)` — runs a network diagnostic. `operation` is `dns` (resolve a host), `port` (check a TCP port) or `http` (send an HTTP HEAD request and report the status and headers). DNS and port checks require `host`, and `port` must be 1–65535; `http` requires an absolute `http://` or `https://` `url`.
+- `dictionary(word, language?)` — looks a word up on [dictionaryapi.dev](https://dictionaryapi.dev) and returns definitions, phonetics, examples and synonyms. `language` is a two- or three-letter lowercase code (default `en`). No API key is needed.
+
+The same operations are available from the terminal:
+
+```sh
+./build/assistant --probe-codec sha256 abc
+./build/assistant --probe-regex 'a+b' 'aaab'
+./build/assistant --probe-diff /tmp/a.txt /tmp/b.txt
+./build/assistant --probe-clipboard
+./build/assistant --probe-sysinfo memory
+./build/assistant --probe-dns localhost
+./build/assistant --probe-port localhost 8080
+./build/assistant --probe-http https://example.com
+./build/assistant --probe-dictionary serendipity
+```
+
+`--probe-codec uuid` takes no text argument, and `--probe-port` and `--probe-diff` take two arguments. Exit code `0` means success and `1` means failure.
+
 ## Chats
 
 The left sidebar lists chats with the newest activity first, as two-line rows: the thread title and the relative last-activity time on the first line, and a dim preview of the last message on the second. `New chat` (`Ctrl+N`, or `File → New chat`) starts an empty thread, and switching chats loads that thread's stored history and its model.

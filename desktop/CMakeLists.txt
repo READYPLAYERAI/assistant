@@ -41,11 +41,19 @@ set(ASSISTANT_SOURCES
     src/GlobTool.cpp
     src/GrepTool.h
     src/GrepTool.cpp
+    src/DiffTool.h
+    src/DiffTool.cpp
     src/FormatNumber.h
     src/ExpressionParser.h
     src/ExpressionParser.cpp
     src/CalculatorTool.h
     src/CalculatorTool.cpp
+    src/SysInfoTool.h
+    src/SysInfoTool.cpp
+    src/RegexTool.h
+    src/RegexTool.cpp
+    src/TextCodecTool.h
+    src/TextCodecTool.cpp
     src/UnitConverter.h
     src/UnitConverter.cpp
     src/UnitConvertTool.h
@@ -54,8 +62,14 @@ set(ASSISTANT_SOURCES
     src/CurrencyTool.cpp
     src/TimeTool.h
     src/TimeTool.cpp
+    src/ClipboardReadTool.h
+    src/ClipboardReadTool.cpp
     src/WeatherTool.h
     src/WeatherTool.cpp
+    src/DictionaryTool.h
+    src/DictionaryTool.cpp
+    src/NetDiagTool.h
+    src/NetDiagTool.cpp
     src/SecretStore.h
     src/SecretStore.cpp
     src/OpenRouterClient.h
@@ -180,6 +194,17 @@ target_link_libraries(assistant_fstools_test PRIVATE Qt6::Core Qt6::Test)
 
 add_test(NAME fstools COMMAND assistant_fstools_test)
 
+qt_add_executable(assistant_diff_test
+    tests/DiffToolTest.cpp
+    src/DiffTool.cpp
+    src/FsPath.cpp
+)
+
+target_include_directories(assistant_diff_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_diff_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME diff COMMAND assistant_diff_test)
+
 qt_add_executable(assistant_calc_test
     tests/CalcToolsTest.cpp
     src/ExpressionParser.cpp
@@ -194,6 +219,26 @@ target_link_libraries(assistant_calc_test PRIVATE Qt6::Core Qt6::Network Qt6::Te
 
 add_test(NAME calc COMMAND assistant_calc_test)
 
+qt_add_executable(assistant_regex_test
+    tests/RegexToolTest.cpp
+    src/RegexTool.cpp
+)
+
+target_include_directories(assistant_regex_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_regex_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME regex COMMAND assistant_regex_test)
+
+qt_add_executable(assistant_textcodec_test
+    tests/TextCodecToolTest.cpp
+    src/TextCodecTool.cpp
+)
+
+target_include_directories(assistant_textcodec_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_textcodec_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME textcodec COMMAND assistant_textcodec_test)
+
 qt_add_executable(assistant_timeweather_test
     tests/TimeWeatherToolsTest.cpp
     src/TimeTool.cpp
@@ -204,6 +249,16 @@ target_include_directories(assistant_timeweather_test PRIVATE ${CMAKE_CURRENT_SO
 target_link_libraries(assistant_timeweather_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 
 add_test(NAME timeweather COMMAND assistant_timeweather_test)
+
+qt_add_executable(assistant_netdiag_test
+    tests/NetDiagToolTest.cpp
+    src/NetDiagTool.cpp
+)
+
+target_include_directories(assistant_netdiag_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_netdiag_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+
+add_test(NAME netdiag COMMAND assistant_netdiag_test)
 
 qt_add_executable(assistant_markdown_test
     tests/MarkdownTest.cpp
@@ -216,6 +271,17 @@ target_link_libraries(assistant_markdown_test PRIVATE Qt6::Gui Qt6::Test)
 
 add_test(NAME markdown COMMAND assistant_markdown_test)
 set_tests_properties(markdown PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(assistant_clipboard_test
+    tests/ClipboardReadToolTest.cpp
+    src/ClipboardReadTool.cpp
+)
+
+target_include_directories(assistant_clipboard_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_clipboard_test PRIVATE Qt6::Gui Qt6::Test)
+
+add_test(NAME clipboard COMMAND assistant_clipboard_test)
+set_tests_properties(clipboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(assistant_transcript_test
     tests/TranscriptStreamTest.cpp
@@ -232,3 +298,23 @@ target_link_libraries(assistant_transcript_test PRIVATE
 
 add_test(NAME transcript COMMAND assistant_transcript_test)
 set_tests_properties(transcript PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(assistant_sysinfo_test
+    tests/SysInfoToolTest.cpp
+    src/SysInfoTool.cpp
+)
+
+target_include_directories(assistant_sysinfo_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_sysinfo_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME sysinfo COMMAND assistant_sysinfo_test)
+
+qt_add_executable(assistant_dictionary_test
+    tests/DictionaryToolTest.cpp
+    src/DictionaryTool.cpp
+)
+
+target_include_directories(assistant_dictionary_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_dictionary_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+
+add_test(NAME dictionary COMMAND assistant_dictionary_test)

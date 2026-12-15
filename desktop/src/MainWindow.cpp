@@ -8,14 +8,21 @@
 
 #include "BrowserEngine.h"
 #include "CalculatorTool.h"
+#include "ClipboardReadTool.h"
 #include "CurrencyTool.h"
+#include "DictionaryTool.h"
+#include "DiffTool.h"
 #include "FetchPageTool.h"
 #include "GlobTool.h"
 #include "GrepTool.h"
 #include "KagiLoginDialog.h"
 #include "KagiSearchProvider.h"
 #include "ListDirTool.h"
+#include "NetDiagTool.h"
 #include "ReadFileTool.h"
+#include "RegexTool.h"
+#include "SysInfoTool.h"
+#include "TextCodecTool.h"
 #include "TimeTool.h"
 #include "ToolRunner.h"
 #include "UnitConvertTool.h"
@@ -614,6 +621,13 @@ void MainWindow::refreshTools()
     m_tools->addTool(std::make_unique<CurrencyTool>());
     m_tools->addTool(std::make_unique<TimeTool>());
     m_tools->addTool(std::make_unique<WeatherTool>());
+    m_tools->addTool(std::make_unique<ClipboardReadTool>());
+    m_tools->addTool(std::make_unique<DictionaryTool>());
+    m_tools->addTool(std::make_unique<DiffTool>());
+    m_tools->addTool(std::make_unique<NetDiagTool>());
+    m_tools->addTool(std::make_unique<RegexTool>());
+    m_tools->addTool(std::make_unique<SysInfoTool>());
+    m_tools->addTool(std::make_unique<TextCodecTool>());
     if (Settings::instance().searchEnabled()) {
         KagiSearchProvider *provider = searchProvider();
         m_tools->addTool(std::make_unique<WebSearchTool>(provider));

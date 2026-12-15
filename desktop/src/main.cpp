@@ -13,11 +13,18 @@
 
 #include "BrowserEngine.h"
 #include "CalculatorTool.h"
+#include "ClipboardReadTool.h"
 #include "CurrencyTool.h"
+#include "DictionaryTool.h"
+#include "DiffTool.h"
 #include "FetchPageTool.h"
 #include "KagiLoginDialog.h"
 #include "KagiSearchProvider.h"
 #include "MainWindow.h"
+#include "NetDiagTool.h"
+#include "RegexTool.h"
+#include "SysInfoTool.h"
+#include "TextCodecTool.h"
 #include "TimeTool.h"
 #include "Tool.h"
 #include "UnitConvertTool.h"
@@ -198,10 +205,51 @@ int main(int argc, char *argv[])
     QCommandLineOption probeCurrency(
         QStringLiteral("probe-currency"),
         QStringLiteral("Convert currency from the terminal: --probe-currency <amount> <from> <to>."));
+    QCommandLineOption probeCodec(
+        QStringLiteral("probe-codec"),
+        QStringLiteral("Encode, decode or hash text from the terminal: --probe-codec <operation> "
+                       "<text>, then exit."),
+        QStringLiteral("operation"));
+    QCommandLineOption probeRegex(
+        QStringLiteral("probe-regex"),
+        QStringLiteral("Test a regex from the terminal: --probe-regex <pattern> <text>, then "
+                       "exit."),
+        QStringLiteral("pattern"));
+    QCommandLineOption probeDiff(
+        QStringLiteral("probe-diff"),
+        QStringLiteral("Diff two files from the terminal: --probe-diff <a_path> <b_path>, then "
+                       "exit."),
+        QStringLiteral("a_path"));
+    QCommandLineOption probeClipboard(
+        QStringLiteral("probe-clipboard"),
+        QStringLiteral("Print the current clipboard text, then exit."));
+    QCommandLineOption probeSysinfo(
+        QStringLiteral("probe-sysinfo"),
+        QStringLiteral("Print system information from the terminal, then exit."),
+        QStringLiteral("section"),
+        QStringLiteral("all"));
+    QCommandLineOption probeDns(
+        QStringLiteral("probe-dns"),
+        QStringLiteral("Resolve a host from the terminal, then exit."),
+        QStringLiteral("host"));
+    QCommandLineOption probePort(
+        QStringLiteral("probe-port"),
+        QStringLiteral("Check a TCP port from the terminal: --probe-port <host> <port>, then "
+                       "exit."),
+        QStringLiteral("host"));
+    QCommandLineOption probeHttp(
+        QStringLiteral("probe-http"),
+        QStringLiteral("Send an HTTP HEAD request from the terminal, then exit."),
+        QStringLiteral("url"));
+    QCommandLineOption probeDictionary(
+        QStringLiteral("probe-dictionary"),
+        QStringLiteral("Look up a word in a dictionary from the terminal, then exit."),
+        QStringLiteral("word"));
 
     parser.addOptions(
         {probeSearch, probeCount, probeContentFlag, probeContent, probeCalc, probeNow, probeWeather,
-         weatherDays, weatherImperial, probeUnits, probeCurrency});
+         weatherDays, weatherImperial, probeUnits, probeCurrency, probeCodec, probeRegex, probeDiff,
+         probeClipboard, probeSysinfo, probeDns, probePort, probeHttp, probeDictionary});
     parser.process(app);
 
     if (parser.isSet(probeSearch) || parser.isSet(probeContent))
@@ -263,6 +311,92 @@ int main(int argc, char *argv[])
         arguments.insert(QStringLiteral("to"), positional.at(2));
         CurrencyTool tool;
         return runSimpleProbe(tool, arguments, 20000);
+    }
+
+    if (parser.isSet(probeCodec)) {
+        const QStringList positional = parser.positionalArguments();
+        QJsonObject arguments;
+        arguments.insert(QStringLiteral("operation"), parser.value(probeCodec).trimmed());
+        if (!positional.isEmpty())
+            arguments.insert(QStringLiteral("text"), positional.join(QLatin1Char(' ')));
+        TextCodecTool tool;
+        return runSimpleProbe(tool, arguments, 5000);
+    }
+
+    if (parser.isSet(probeRegex)) {
+        const QStringList positional = parser.positionalArguments();
+        QJsonObject arguments;
+        arguments.insert(QStringLiteral("pattern"), parser.value(probeRegex).trimmed());
+        if (!positional.isEmpty())
+            arguments.insert(QStringLiteral("text"), positional.join(QLatin1Char(' ')));
+        RegexTool tool;
+        return runSimpleProbe(tool, arguments, 5000);
+    }
+
+    if (parser.isSet(probeDiff)) {
+        const QStringList positional = parser.positionalArguments();
+        if (positional.size() != 1) {
+            QTextStream(stderr) << "✗ expected <a_path> <b_path>" << Qt::endl;
+            return 1;
+        }
+        QJsonObject arguments;
+        arguments.insert(QStringLiteral("a_path"), parser.value(probeDiff).trimmed());
+        arguments.insert(QStringLiteral("b_path"), positional.at(0));
+        DiffTool tool;
+        return runSimpleProbe(tool, arguments, 5000);
+    }
+
+    if (parser.isSet(probeClipboard)) {
+        ClipboardReadTool tool;
+        return runSimpleProbe(tool, QJsonObject{}, 5000);
+    }
+
+    if (parser.isSet(probeSysinfo)) {
+        QJsonObject arguments;
+        const QString section = parser.value(probeSysinfo).trimmed();
+        arguments.insert(QStringLiteral("section"),
+                         section.isEmpty() ? QStringLiteral("all") : section);
+        SysInfoTool tool;
+        return runSimpleProbe(tool, arguments, 5000);
+    }
+
+    if (parser.isSet(probeDns)) {
+        QJsonObject arguments;
+        arguments.insert(QStringLiteral("operation"), QStringLiteral("dns"));
+        arguments.insert(QStringLiteral("host"), parser.value(probeDns).trimmed());
+        NetDiagTool tool;
+        return runSimpleProbe(tool, arguments, 15000);
+    }
+
+    if (parser.isSet(probePort)) {
+        const QStringList positional = parser.positionalArguments();
+        bool ok = false;
+        const int port = positional.size() == 1 ? positional.at(0).toInt(&ok) : 0;
+        if (positional.size() != 1 || !ok) {
+            QTextStream(stderr) << "✗ expected <host> <port>" << Qt::endl;
+            return 1;
+        }
+        QJsonObject arguments;
+        arguments.insert(QStringLiteral("operation"), QStringLiteral("port"));
+        arguments.insert(QStringLiteral("host"), parser.value(probePort).trimmed());
+        arguments.insert(QStringLiteral("port"), port);
+        NetDiagTool tool;
+        return runSimpleProbe(tool, arguments, 15000);
+    }
+
+    if (parser.isSet(probeHttp)) {
+        QJsonObject arguments;
+        arguments.insert(QStringLiteral("operation"), QStringLiteral("http"));
+        arguments.insert(QStringLiteral("url"), parser.value(probeHttp).trimmed());
+        NetDiagTool tool;
+        return runSimpleProbe(tool, arguments, 15000);
+    }
+
+    if (parser.isSet(probeDictionary)) {
+        QJsonObject arguments;
+        arguments.insert(QStringLiteral("word"), parser.value(probeDictionary).trimmed());
+        DictionaryTool tool;
+        return runSimpleProbe(tool, arguments, 15000);
     }
 
     MainWindow window;
