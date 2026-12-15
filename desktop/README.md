@@ -27,6 +27,26 @@ cmake --build build -j"$(nproc)"
 ./build/assistant
 ```
 
+### Automation
+
+For scripted demos the app can submit prompts by itself after the window opens:
+
+- `--auto-prompt <text>` — send this prompt in a fresh thread after launch. Repeat the flag to
+  queue several threads; each prompt waits until the previous turn (including tool calls) has
+  finished.
+- `--auto-delay <ms>` — delay between automated prompts in milliseconds (default `1200`).
+
+Approval prompts are suppressed for that process only (the app runs tools in `off` approval
+mode in memory); the saved approval setting is not changed. The window stays open after the
+last prompt.
+
+```sh
+./build/assistant \
+  --auto-prompt "Use calculate for 2+2 and weather for Berlin." \
+  --auto-prompt "List the files in ~/Documents." \
+  --auto-delay 1500
+```
+
 ## API key
 
 Get a key at <https://openrouter.ai/keys>. Open `Settings → Configure assistant…` (or `Ctrl+,`) and paste the key into the masked field, choose a model and optionally enable "Remember key". If "Remember key" is left unchecked the key stays in memory for the session only. If it is checked the key is persisted (see Config below).

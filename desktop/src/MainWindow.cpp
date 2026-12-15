@@ -89,6 +89,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <cstdio>
 #include <memory>
 
 namespace {
@@ -437,6 +438,62 @@ void MainWindow::newChat()
     reloadThreadList();
     loadThread(id);
     m_input->setFocus();
+}
+
+void MainWindow::startAutomation(const QStringList &prompts, int delayMs)
+{
+    if (prompts.isEmpty())
+        return;
+
+    m_autoPrompts = prompts;
+    m_autoIndex = 0;
+    m_autoDelayMs = qMax(0, delayMs);
+    m_autoActive = true;
+
+    std::fprintf(stdout, "[auto] queued %d prompt(s)\n", static_cast<int>(prompts.size()));
+    std::fflush(stdout);
+
+    connect(this, &MainWindow::turnFinished, this, [this]() {
+        if (!m_autoActive)
+            return;
+        QTimer::singleShot(m_autoDelayMs, this, &MainWindow::runNextAutomationPrompt);
+    });
+
+    QTimer::singleShot(m_autoDelayMs, this, &MainWindow::runNextAutomationPrompt);
+}
+
+void MainWindow::runNextAutomationPrompt()
+{
+    if (m_autoIndex >= m_autoPrompts.size()) {
+        std::fprintf(stdout, "[auto] all prompts submitted\n");
+        std::fflush(stdout);
+        m_autoActive = false;
+        return;
+    }
+
+    newChat();
+
+    const QString prompt = m_autoPrompts.at(m_autoIndex);
+    QString preview = prompt;
+    preview.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    if (preview.size() > 60)
+        preview = preview.left(60);
+    std::fprintf(stdout, "[auto] thread %d/%d: %s\n",
+                 m_autoIndex + 1, static_cast<int>(m_autoPrompts.size()),
+                 preview.toUtf8().constData());
+    std::fflush(stdout);
+
+    m_input->setPlainText(prompt);
+    sendMessage();
+
+    if (!m_assistantStreaming) {
+        std::fprintf(stderr, "[auto] send failed, stopping\n");
+        std::fflush(stderr);
+        m_autoActive = false;
+        return;
+    }
+
+    ++m_autoIndex;
 }
 
 void MainWindow::onThreadSelected()
@@ -794,8 +851,10 @@ void MainWindow::sendMessage()
     reloadThreadList();
     ensureTools();
     m_tools->setThreadId(m_activeThreadId);
-    m_tools->setApprovalMode(approvalModeFromString(Settings::instance().approvalMode()));
-    m_tools->setAskClipboard(Settings::instance().askClipboard());
+    m_tools->setApprovalMode(m_autoActive
+        ? ApprovalMode::Off
+        : approvalModeFromString(Settings::instance().approvalMode()));
+    m_tools->setAskClipboard(m_autoActive ? false : Settings::instance().askClipboard());
     m_tools->approvals().beginTurn();
     m_toolRound = 0;
     m_toolCancelled = false;
@@ -831,6 +890,7 @@ void MainWindow::finishTurn()
     m_streamBuffer.clear();
     setBusy(false);
     reloadThreadList();
+    emit turnFinished();
 }
 
 QJsonArray MainWindow::buildTurnMessages(const QString &threadId) const
@@ -953,6 +1013,7 @@ void MainWindow::onStreamFinished(const QString &fullText)
     setBusy(false);
     statusBar()->showMessage(stopped ? tr("Stopped") : tr("Ready"));
     reloadThreadList();
+    emit turnFinished();
 }
 
 void MainWindow::flushStreamWrite()
@@ -990,6 +1051,7 @@ void MainWindow::onStreamFailed(const QString &message)
     else
         statusBar()->showMessage(tr("Request failed: %1").arg(message), 10000);
     reloadThreadList();
+    emit turnFinished();
 }
 
 void MainWindow::onToolCallsReady(const QString &assistantText, const QJsonArray &toolCalls)

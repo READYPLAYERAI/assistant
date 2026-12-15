@@ -370,6 +370,15 @@ int main(int argc, char *argv[])
         QStringLiteral("probe-sun"),
         QStringLiteral("Compute sun times from the terminal: --probe-sun <latitude> "
                        "<longitude> [date] [timezone], then exit."));
+    QCommandLineOption autoPrompt(
+        QStringLiteral("auto-prompt"),
+        QStringLiteral("After launch, send this prompt in a fresh thread (repeatable)."),
+        QStringLiteral("text"));
+    QCommandLineOption autoDelay(
+        QStringLiteral("auto-delay"),
+        QStringLiteral("Delay in ms between automated prompts (default 1200)."),
+        QStringLiteral("ms"),
+        QStringLiteral("1200"));
 
     parser.addOptions(
         {probeSearch, probeCount, probeContentFlag, probeContent, probeCalc, probeNow, probeWeather,
@@ -379,6 +388,8 @@ int main(int argc, char *argv[])
          pingCount, probePublicIp, probeWhois, probeTrace, probeGit, probeXml, probeToml,
          probeYaml, probeText, probeTokens, probeUrl, probeColor, probeSemver, probeWhich,
          probeEnv, probeSun});
+    parser.addOption(autoPrompt);
+    parser.addOption(autoDelay);
     parser.process(app);
 
     if (parser.isSet(probeSearch) || parser.isSet(probeContent))
@@ -804,6 +815,15 @@ int main(int argc, char *argv[])
 
     MainWindow window;
     window.show();
+
+    const QStringList autoPrompts = parser.values(autoPrompt);
+    if (!autoPrompts.isEmpty()) {
+        bool ok = false;
+        int delayMs = parser.value(autoDelay).toInt(&ok);
+        if (!ok)
+            delayMs = 1200;
+        window.startAutomation(autoPrompts, delayMs);
+    }
 
     return app.exec();
 }

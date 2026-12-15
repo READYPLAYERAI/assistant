@@ -7,6 +7,7 @@
 #include <KXmlGuiWindow>
 
 #include <QJsonArray>
+#include <QStringList>
 #include <QTimer>
 
 class BrowserEngine;
@@ -33,6 +34,12 @@ class MainWindow : public KXmlGuiWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
+
+    // Submits each prompt in a fresh thread, serially, after the previous turn ends.
+    void startAutomation(const QStringList &prompts, int delayMs = 1200);
+
+signals:
+    void turnFinished();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -80,6 +87,7 @@ private:
     void cancelStreamIfTarget(const QString &threadId);
     void continueTurn();
     void finishTurn();
+    void runNextAutomationPrompt();
     QJsonArray buildTurnMessages(const QString &threadId) const;
     void ensureTools();
     void refreshTools();
@@ -129,4 +137,9 @@ private:
     ApprovalBar *m_approvalBar = nullptr;
     ApprovalRequest m_pendingApproval;
     bool m_pendingApprovalValid = false;
+
+    QStringList m_autoPrompts;
+    int m_autoIndex = 0;
+    int m_autoDelayMs = 1200;
+    bool m_autoActive = false;
 };
