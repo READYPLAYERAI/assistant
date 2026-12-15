@@ -6,7 +6,7 @@ A monorepo for LLM chat clients.
 
 ## Contents
 
-- [`desktop/`](desktop/README.md) — desktop chat client: C++17, Qt 6 Widgets + KF6, streaming OpenRouter replies, IRC-style transcript with live-rendered Markdown (headings, lists, task lists, quotes, code blocks, tables), multiple locally persisted chat threads, Kagi-backed web search tools, plus always-on calculator, unit and currency converters, current time, weather, local utilities (text codec, regex, diff, clipboard, system info), network diagnostics and dictionary lookups, plus an approval gate for risky or privacy-sensitive tool calls.
+- [`desktop/`](desktop/README.md) — desktop chat client: C++17, Qt 6 Widgets + KF6, streaming OpenRouter replies, IRC-style transcript with live-rendered Markdown (headings, lists, task lists, quotes, code blocks, tables), multiple locally persisted chat threads, Kagi-backed web search tools, plus always-on calculator, unit and currency converters, current time with date parsing, weather, local utilities (text codec, regex with substitution, diff, clipboard, system info), local data tools (SQLite query, JSON, CSV, XML, TOML and YAML queries, file metadata and hashing, text metrics), network diagnostics (DNS, port, HTTP, TLS, ping, public IP, whois, traceroute), Wikipedia summaries and dictionary lookups, read-only git inspection (`git_info`), XML/TOML/YAML queries, URL, colour and SemVer utilities, text metrics and approximate token counts, PATH and redacted environment lookups, and local solar times, plus an approval gate for risky or privacy-sensitive tool calls.
 - `mobile/` — planned.
 
 ## Quick start (desktop)

@@ -57,8 +57,9 @@ QString primaryTarget(const QJsonObject &toolCall)
     const QJsonObject arguments = argumentsOf(toolCall);
     const QStringList preferred = {
         QStringLiteral("path"),  QStringLiteral("url"),       QStringLiteral("host"),
-        QStringLiteral("query"), QStringLiteral("word"),      QStringLiteral("expression"),
-        QStringLiteral("pattern"),
+        QStringLiteral("query"), QStringLiteral("word"),      QStringLiteral("title"),
+        QStringLiteral("expression"), QStringLiteral("pattern"),
+        QStringLiteral("operation"), QStringLiteral("name"),
     };
     for (const QString &key : preferred) {
         const QString value = arguments.value(key).toString().trimmed();

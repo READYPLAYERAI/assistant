@@ -50,8 +50,20 @@ private Q_SLOTS:
     void smartClipboardToggle();
     void smartAsksForSensitivePath();
     void smartSilentForNormalPath();
+    void smartAsksForLocalReadTools();
+    void smartSilentAfterLocalReadGrant();
+    void localReadNeverPersistent();
     void smartAsksForNetDiag();
     void smartSilentAfterNetDiagGrant();
+    void gitAsksInSmartMode();
+    void gitChatGrantSuppressesAsk();
+    void gitAsksInStrictMode();
+    void gitSilentWhenOff();
+    void gitWithoutPathUsesHomeGrantKey();
+    void envVarAsksInSmartMode();
+    void envVarChatGrantSuppressesAsk();
+    void envVarNeverPersistentInStrict();
+    void whichAndSunTimesExemptInStrict();
     void mutatingRiskAlwaysAsks();
     void strictAsksForOrdinaryRead();
     void strictSkipsSafeTools();
@@ -59,6 +71,8 @@ private Q_SLOTS:
     void revokeAlways();
     void remainingInBatchPassthrough();
     void previewSummary();
+    void wikiSummaryExemptInSmart();
+    void wikiSummaryExemptInStrict();
 };
 
 void ToolPolicyTest::offNeverRequests()
@@ -146,6 +160,56 @@ void ToolPolicyTest::smartSilentForNormalPath()
     QVERIFY(!request.has_value());
 }
 
+void ToolPolicyTest::smartAsksForLocalReadTools()
+{
+    const QStringList names{
+        QStringLiteral("file_stat"),   QStringLiteral("hash_file"),
+        QStringLiteral("sqlite_query"), QStringLiteral("json_query"),
+        QStringLiteral("csv_query"),
+    };
+    const QString suffix =
+        QStringLiteral(":") + QDir::cleanPath(QStringLiteral("/tmp/a.txt"));
+
+    for (const QString &name : names) {
+        const auto request =
+            smart(name, args({{QStringLiteral("path"), QStringLiteral("/tmp/a.txt")}}));
+        QVERIFY2(request.has_value(), qPrintable(name));
+        QCOMPARE(request->toolName, name);
+        QVERIFY(request->risk == ToolRisk::Privacy);
+        QCOMPARE(request->persistentAllowed, false);
+        QCOMPARE(request->grantKey, name + suffix);
+        QVERIFY(request->reason.contains(QStringLiteral("local files")));
+    }
+}
+
+void ToolPolicyTest::smartSilentAfterLocalReadGrant()
+{
+    ApprovalStore store;
+    store.setThreadId(QStringLiteral("t1"));
+    store.grant(QStringLiteral("file_stat:/tmp/a.txt"), ApprovalKind::AllowChat);
+
+    const auto request =
+        smart(QStringLiteral("file_stat"),
+              args({{QStringLiteral("path"), QStringLiteral("/tmp/a.txt")}}),
+              ToolRisk::Safe, store);
+    QVERIFY(!request.has_value());
+}
+
+void ToolPolicyTest::localReadNeverPersistent()
+{
+    const auto smartRequest =
+        smart(QStringLiteral("file_stat"),
+              args({{QStringLiteral("path"), QStringLiteral("/tmp/a.txt")}}));
+    QVERIFY(smartRequest.has_value());
+    QCOMPARE(smartRequest->persistentAllowed, false);
+
+    const auto strictRequest =
+        strict(QStringLiteral("file_stat"),
+               args({{QStringLiteral("path"), QStringLiteral("/tmp/a.txt")}}));
+    QVERIFY(strictRequest.has_value());
+    QCOMPARE(strictRequest->persistentAllowed, false);
+}
+
 void ToolPolicyTest::smartAsksForNetDiag()
 {
     const auto request =
@@ -167,6 +231,105 @@ void ToolPolicyTest::smartSilentAfterNetDiagGrant()
         smart(QStringLiteral("net_diag"), args({{QStringLiteral("host"), QStringLiteral("example.com")}}),
               ToolRisk::Network, store);
     QVERIFY(!request.has_value());
+}
+
+void ToolPolicyTest::gitAsksInSmartMode()
+{
+    const QString repo = QDir::tempPath() + QStringLiteral("/assistant-git-test");
+    const auto request =
+        smart(QStringLiteral("git_info"), args({{QStringLiteral("path"), repo}}),
+              ToolRisk::Execute);
+    QVERIFY(request.has_value());
+    QVERIFY(request->risk == ToolRisk::Execute);
+    QCOMPARE(request->grantKey,
+             QStringLiteral("git:") + QDir::cleanPath(repo));
+    QCOMPARE(request->persistentAllowed, false);
+}
+
+void ToolPolicyTest::gitChatGrantSuppressesAsk()
+{
+    const QString repo = QDir::tempPath() + QStringLiteral("/assistant-git-test");
+    ApprovalStore store;
+    store.setThreadId(QStringLiteral("t1"));
+    store.grant(QStringLiteral("git:") + QDir::cleanPath(repo), ApprovalKind::AllowChat);
+
+    const auto request =
+        smart(QStringLiteral("git_info"), args({{QStringLiteral("path"), repo}}),
+              ToolRisk::Execute, store);
+    QVERIFY(!request.has_value());
+}
+
+void ToolPolicyTest::gitAsksInStrictMode()
+{
+    const QString repo = QDir::tempPath() + QStringLiteral("/assistant-git-test");
+    const auto request =
+        strict(QStringLiteral("git_info"), args({{QStringLiteral("path"), repo}}));
+    QVERIFY(request.has_value());
+}
+
+void ToolPolicyTest::gitSilentWhenOff()
+{
+    const QString repo = QDir::tempPath() + QStringLiteral("/assistant-git-test");
+    const auto request =
+        ToolPolicy::evaluate(QStringLiteral("git_info"), ToolRisk::Execute,
+                             args({{QStringLiteral("path"), repo}}), QStringLiteral("c1"),
+                             ApprovalMode::Off, ApprovalStore(), false, 0);
+    QVERIFY(!request.has_value());
+}
+
+void ToolPolicyTest::gitWithoutPathUsesHomeGrantKey()
+{
+    const auto request = smart(QStringLiteral("git_info"),
+                               args({{QStringLiteral("operation"), QStringLiteral("log")}}),
+                               ToolRisk::Execute);
+    QVERIFY(request.has_value());
+    QCOMPARE(request->grantKey, QStringLiteral("git_info"));
+    QVERIFY(request->intent.contains(QStringLiteral("$HOME")));
+    QVERIFY(!request->intent.contains(QStringLiteral("$HOMElog")));
+    QCOMPARE(request->persistentAllowed, false);
+}
+
+void ToolPolicyTest::envVarAsksInSmartMode()
+{
+    const auto request =
+        smart(QStringLiteral("env_var"),
+              args({{QStringLiteral("name"), QStringLiteral("HOME")}}), ToolRisk::Privacy);
+    QVERIFY(request.has_value());
+    QVERIFY(request->risk == ToolRisk::Privacy);
+    QCOMPARE(request->grantKey, QStringLiteral("env_var"));
+    QCOMPARE(request->persistentAllowed, false);
+}
+
+void ToolPolicyTest::envVarChatGrantSuppressesAsk()
+{
+    ApprovalStore store;
+    store.setThreadId(QStringLiteral("t1"));
+    store.grant(QStringLiteral("env_var"), ApprovalKind::AllowChat);
+
+    const auto request =
+        smart(QStringLiteral("env_var"),
+              args({{QStringLiteral("name"), QStringLiteral("HOME")}}), ToolRisk::Privacy,
+              store);
+    QVERIFY(!request.has_value());
+}
+
+void ToolPolicyTest::envVarNeverPersistentInStrict()
+{
+    const auto request = strict(QStringLiteral("env_var"),
+                                args({{QStringLiteral("name"), QStringLiteral("HOME")}}));
+    QVERIFY(request.has_value());
+    QCOMPARE(request->persistentAllowed, false);
+}
+
+void ToolPolicyTest::whichAndSunTimesExemptInStrict()
+{
+    QVERIFY(!strict(QStringLiteral("which"),
+                    args({{QStringLiteral("command"), QStringLiteral("git")}}))
+                 .has_value());
+    QVERIFY(!strict(QStringLiteral("sun_times"),
+                    args({{QStringLiteral("latitude"), 52.52},
+                          {QStringLiteral("longitude"), 13.405}}))
+                 .has_value());
 }
 
 void ToolPolicyTest::mutatingRiskAlwaysAsks()
@@ -266,6 +429,20 @@ void ToolPolicyTest::previewSummary()
     QVERIFY(request->preview.text.contains(QStringLiteral("path=/tmp/x")));
     QVERIFY(request->preview.text.contains(QStringLiteral("offset=10")));
     QCOMPARE(request->preview.title, QStringLiteral("read_file"));
+}
+
+void ToolPolicyTest::wikiSummaryExemptInSmart()
+{
+    QVERIFY(!smart(QStringLiteral("wiki_summary"),
+                   args({{QStringLiteral("title"), QStringLiteral("Ada Lovelace")}}))
+                 .has_value());
+}
+
+void ToolPolicyTest::wikiSummaryExemptInStrict()
+{
+    QVERIFY(!strict(QStringLiteral("wiki_summary"),
+                    args({{QStringLiteral("title"), QStringLiteral("Ada Lovelace")}}))
+                 .has_value());
 }
 
 QTEST_GUILESS_MAIN(ToolPolicyTest)

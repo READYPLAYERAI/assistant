@@ -18,10 +18,36 @@ const QStringList &sensitiveReadTools()
     return tools;
 }
 
+const QStringList &localReadTools()
+{
+    static const QStringList tools = {
+        QStringLiteral("file_stat"),
+        QStringLiteral("hash_file"),
+        QStringLiteral("sqlite_query"),
+        QStringLiteral("json_query"),
+        QStringLiteral("csv_query"),
+        QStringLiteral("xml_query"),
+        QStringLiteral("toml_query"),
+        QStringLiteral("yaml_query"),
+        QStringLiteral("text_stats"),
+        QStringLiteral("token_count"),
+    };
+    return tools;
+}
+
+const QStringList &gitTools()
+{
+    static const QStringList tools = {
+        QStringLiteral("git_info"),
+    };
+    return tools;
+}
+
 const QStringList &smartExemptTools()
 {
     static const QStringList tools = {
         QStringLiteral("web_search"),
+        QStringLiteral("wiki_summary"),
         QStringLiteral("fetch_page"),
         QStringLiteral("convert_currency"),
         QStringLiteral("weather"),
@@ -53,8 +79,14 @@ const QStringList &strictSafeTools()
         QStringLiteral("text_codec"),
         QStringLiteral("regex"),
         QStringLiteral("diff"),
+        QStringLiteral("url_parse"),
+        QStringLiteral("color_convert"),
+        QStringLiteral("semver_compare"),
+        QStringLiteral("which"),
+        QStringLiteral("sun_times"),
         QStringLiteral("dictionary"),
         QStringLiteral("web_search"),
+        QStringLiteral("wiki_summary"),
         QStringLiteral("fetch_page"),
     };
     return tools;
@@ -97,6 +129,8 @@ QString targetOf(const QJsonObject &arguments, const QJsonObject &call)
         QStringLiteral("url"),
         QStringLiteral("host"),
         QStringLiteral("query"),
+        QStringLiteral("name"),
+        QStringLiteral("operation"),
     };
     for (const QString &key : keys) {
         const QString value = arguments.value(key).toString().trimmed();
@@ -196,6 +230,9 @@ std::optional<ApprovalRequest> ToolPolicy::evaluate(
     const bool isNetDiag = toolName == QStringLiteral("net_diag");
     const bool sensitiveRead =
         sensitiveReadTools().contains(toolName) && toolpres::isSensitivePath(pathValue);
+    const bool isLocalRead = localReadTools().contains(toolName);
+    const bool isGit = gitTools().contains(toolName);
+    const bool isEnvRead = toolName == QStringLiteral("env_var");
 
     // Escalate only; the tool's own risk floor is never lowered.
     ToolRisk escalated = floorRisk;
@@ -203,20 +240,34 @@ std::optional<ApprovalRequest> ToolPolicy::evaluate(
         if (risk > escalated)
             escalated = risk;
     };
-    if (isClipboard || sensitiveRead)
+    if (isClipboard || sensitiveRead || isLocalRead)
         raise(ToolRisk::Privacy);
     if (isNetDiag)
         raise(ToolRisk::Network);
+    if (isGit)
+        raise(ToolRisk::Execute);
 
     const QString host = arguments.value(QStringLiteral("host")).toString().trimmed();
+    const QString gitPath = arguments.value(QStringLiteral("path")).toString().trimmed();
 
     QString grantKey;
     if (sensitiveRead) {
         grantKey = toolName + QLatin1Char(':')
             + QDir::cleanPath(toolpres::expandUser(pathValue));
+    } else if (isLocalRead) {
+        const QString localPath = arguments.value(QStringLiteral("path")).toString();
+        grantKey = localPath.isEmpty()
+            ? toolName
+            : toolName + QLatin1Char(':')
+                  + QDir::cleanPath(toolpres::expandUser(localPath));
     } else if (isNetDiag) {
         grantKey = host.isEmpty() ? QStringLiteral("net_diag")
                                   : QStringLiteral("net_diag:") + host;
+    } else if (isGit) {
+        grantKey = gitPath.isEmpty()
+            ? QStringLiteral("git_info")
+            : QStringLiteral("git:")
+                  + QDir::cleanPath(toolpres::expandUser(gitPath));
     } else {
         grantKey = toolName;
     }
@@ -243,15 +294,25 @@ std::optional<ApprovalRequest> ToolPolicy::evaluate(
     request.grantKey = grantKey;
     request.remainingInBatch = remainingInBatch;
     request.target = isClipboard ? QString() : targetOf(arguments, call);
+    if (isGit && !gitPath.isEmpty())
+        request.target = toolpres::expandUser(gitPath);
 
     if (isClipboard) {
         request.intent = QStringLiteral("wants to READ YOUR CLIPBOARD");
     } else if (sensitiveRead) {
         request.intent = QStringLiteral("wants to READ A SENSITIVE FILE");
+    } else if (isLocalRead) {
+        request.intent = QStringLiteral("wants to READ LOCAL DATA");
     } else if (isNetDiag) {
         request.intent = host.isEmpty()
             ? QStringLiteral("wants to PROBE THE NETWORK")
             : QStringLiteral("wants to PROBE THE NETWORK FOR %1").arg(host);
+    } else if (isGit) {
+        request.intent = QStringLiteral("wants to RUN READ-ONLY GIT IN %1")
+                             .arg(gitPath.isEmpty() ? QStringLiteral("$HOME")
+                                                    : toolpres::expandUser(gitPath));
+    } else if (isEnvRead) {
+        request.intent = QStringLiteral("wants to READ AN ENVIRONMENT VARIABLE");
     } else if (escalated == ToolRisk::Mutating) {
         request.intent = QStringLiteral("wants to MODIFY YOUR DISK");
     } else if (escalated == ToolRisk::Destructive) {
@@ -266,8 +327,14 @@ std::optional<ApprovalRequest> ToolPolicy::evaluate(
         request.reason = QStringLiteral("the clipboard can contain passwords, codes and private text");
     } else if (sensitiveRead) {
         request.reason = QStringLiteral("this path holds credentials or private profile data");
+    } else if (isLocalRead) {
+        request.reason = QStringLiteral("it reads local files that may contain private data");
     } else if (isNetDiag) {
         request.reason = QStringLiteral("it contacts an external host from your machine");
+    } else if (isGit) {
+        request.reason = QStringLiteral("it runs git on your repository with read-only commands");
+    } else if (isEnvRead) {
+        request.reason = QStringLiteral("environment variables can contain secrets");
     } else if (escalated == ToolRisk::Mutating) {
         request.reason = QStringLiteral("it writes to your disk");
     } else if (escalated == ToolRisk::Destructive) {
@@ -278,7 +345,8 @@ std::optional<ApprovalRequest> ToolPolicy::evaluate(
         request.reason = QStringLiteral("strict mode asks before every tool call");
     }
 
-    bool persistentAllowed = escalated < ToolRisk::Mutating;
+    bool persistentAllowed =
+        escalated < ToolRisk::Mutating && !isLocalRead && !isGit && !isEnvRead;
     const QString lowerName = toolName.toLower();
     for (const QString &token : persistentBlockers()) {
         if (lowerName.contains(token)) {

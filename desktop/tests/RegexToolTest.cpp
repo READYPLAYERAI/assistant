@@ -18,6 +18,16 @@ private Q_SLOTS:
     void maxTruncation();
     void invalidRegex();
     void errors();
+    void replaceSingleBackReference();
+    void replaceMultipleGroups();
+    void replaceFirstOnly();
+    void replaceDeletion();
+    void replaceNoMatch();
+    void replaceLiteralBackslash();
+    void replaceUnknownGroupExpandsEmpty();
+    void replaceAllMustBeBoolean();
+    void replaceAllIgnoredWithoutReplacement();
+    void replaceTruncation();
 };
 
 static ToolResult runTool(RegexTool &tool, const QJsonObject &arguments)
@@ -49,6 +59,8 @@ void RegexToolTest::metadata()
     QVERIFY(properties.contains(QStringLiteral("multiline")));
     QVERIFY(properties.contains(QStringLiteral("dotall")));
     QVERIFY(properties.contains(QStringLiteral("max")));
+    QVERIFY(properties.contains(QStringLiteral("replacement")));
+    QVERIFY(properties.contains(QStringLiteral("replace_all")));
     const QJsonArray required = schema.value(QStringLiteral("required")).toArray();
     QVERIFY(required.contains(QStringLiteral("pattern")));
     QVERIFY(required.contains(QStringLiteral("text")));
@@ -214,6 +226,104 @@ void RegexToolTest::errors()
         QVERIFY(!result.ok);
         QVERIFY(result.error.contains(QStringLiteral("text is larger than 1 MiB")));
     }
+}
+
+void RegexToolTest::replaceSingleBackReference()
+{
+    RegexTool tool;
+    const ToolResult result = runTool(
+        tool,
+        QJsonObject{{"pattern", "a(b+)c"}, {"text", "abbbc abc"}, {"replacement", "X\\1Y"}});
+    QVERIFY(result.ok);
+    QCOMPARE(result.output, QStringLiteral("XbbbY XbY"));
+}
+
+void RegexToolTest::replaceMultipleGroups()
+{
+    RegexTool tool;
+    const ToolResult result =
+        runTool(tool, QJsonObject{{"pattern", "(\\w+)\\s+(\\w+)"},
+                                  {"text", "hello world"},
+                                  {"replacement", "\\2 \\1"}});
+    QVERIFY(result.ok);
+    QCOMPARE(result.output, QStringLiteral("world hello"));
+}
+
+void RegexToolTest::replaceFirstOnly()
+{
+    RegexTool tool;
+    const ToolResult result = runTool(tool, QJsonObject{{"pattern", "a(b+)c"},
+                                                        {"text", "abbbc abc"},
+                                                        {"replacement", "X\\1Y"},
+                                                        {"replace_all", false}});
+    QVERIFY(result.ok);
+    QCOMPARE(result.output, QStringLiteral("XbbbY abc"));
+}
+
+void RegexToolTest::replaceDeletion()
+{
+    RegexTool tool;
+    const ToolResult result = runTool(
+        tool, QJsonObject{{"pattern", "[0-9]+"}, {"text", "a1b22c"}, {"replacement", ""}});
+    QVERIFY(result.ok);
+    QCOMPARE(result.output, QStringLiteral("abc"));
+}
+
+void RegexToolTest::replaceNoMatch()
+{
+    RegexTool tool;
+    const ToolResult result = runTool(
+        tool, QJsonObject{{"pattern", "zzz"}, {"text", "abc"}, {"replacement", "x"}});
+    QVERIFY(result.ok);
+    QCOMPARE(result.output, QStringLiteral("No matches."));
+}
+
+void RegexToolTest::replaceLiteralBackslash()
+{
+    RegexTool tool;
+    const ToolResult result = runTool(
+        tool, QJsonObject{{"pattern", "a"}, {"text", "a"}, {"replacement", "\\\\n"}});
+    QVERIFY(result.ok);
+    QCOMPARE(result.output, QStringLiteral("\\n"));
+}
+
+void RegexToolTest::replaceUnknownGroupExpandsEmpty()
+{
+    RegexTool tool;
+    const ToolResult result = runTool(
+        tool, QJsonObject{{"pattern", "(a)"}, {"text", "a"}, {"replacement", "\\1\\5"}});
+    QVERIFY(result.ok);
+    QCOMPARE(result.output, QStringLiteral("a"));
+}
+
+void RegexToolTest::replaceAllMustBeBoolean()
+{
+    RegexTool tool;
+    const ToolResult result = runTool(tool, QJsonObject{{"pattern", "a"},
+                                                        {"text", "a"},
+                                                        {"replacement", "b"},
+                                                        {"replace_all", "yes"}});
+    QVERIFY(!result.ok);
+    QCOMPARE(result.error, QStringLiteral("replace_all must be a boolean"));
+}
+
+void RegexToolTest::replaceAllIgnoredWithoutReplacement()
+{
+    RegexTool tool;
+    const ToolResult result =
+        runTool(tool, QJsonObject{{"pattern", "a"}, {"text", "a"}, {"replace_all", false}});
+    QVERIFY(result.ok);
+    QVERIFY(result.output.startsWith(QStringLiteral("1 match")));
+}
+
+void RegexToolTest::replaceTruncation()
+{
+    RegexTool tool;
+    const QString text(60000, QLatin1Char('a'));
+    const ToolResult result = runTool(
+        tool, QJsonObject{{"pattern", "a"}, {"text", text}, {"replacement", "bbbb"}});
+    QVERIFY(result.ok);
+    QVERIFY(result.output.endsWith(QStringLiteral("[truncated at 50 KiB]")));
 }
 
 QTEST_GUILESS_MAIN(RegexToolTest)

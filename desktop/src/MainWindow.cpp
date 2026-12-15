@@ -10,25 +10,43 @@
 #include "BrowserEngine.h"
 #include "CalculatorTool.h"
 #include "ClipboardReadTool.h"
+#include "ColorConvertTool.h"
+#include "CsvQueryTool.h"
 #include "CurrencyTool.h"
 #include "DictionaryTool.h"
 #include "DiffTool.h"
+#include "EnvVarTool.h"
 #include "FetchPageTool.h"
+#include "FileStatTool.h"
+#include "GitInfoTool.h"
 #include "GlobTool.h"
 #include "GrepTool.h"
+#include "HashFileTool.h"
+#include "JsonQueryTool.h"
 #include "KagiLoginDialog.h"
 #include "KagiSearchProvider.h"
 #include "ListDirTool.h"
 #include "NetDiagTool.h"
 #include "ReadFileTool.h"
 #include "RegexTool.h"
+#include "SemverCompareTool.h"
+#include "SqliteQueryTool.h"
+#include "SunTimesTool.h"
 #include "SysInfoTool.h"
 #include "TextCodecTool.h"
+#include "TextStatsTool.h"
 #include "TimeTool.h"
+#include "TokenCountTool.h"
+#include "TomlQueryTool.h"
 #include "ToolRunner.h"
 #include "UnitConvertTool.h"
+#include "UrlParseTool.h"
 #include "WeatherTool.h"
 #include "WebSearchTool.h"
+#include "WhichTool.h"
+#include "WikiSummaryTool.h"
+#include "XmlQueryTool.h"
+#include "YamlQueryTool.h"
 
 #include <KAboutApplicationDialog>
 #include <KAboutData>
@@ -651,11 +669,18 @@ void MainWindow::refreshTools()
     m_tools->addTool(std::make_unique<WeatherTool>());
     m_tools->addTool(std::make_unique<ClipboardReadTool>());
     m_tools->addTool(std::make_unique<DictionaryTool>());
+    m_tools->addTool(std::make_unique<WikiSummaryTool>());
     m_tools->addTool(std::make_unique<DiffTool>());
     m_tools->addTool(std::make_unique<NetDiagTool>());
     m_tools->addTool(std::make_unique<RegexTool>());
     m_tools->addTool(std::make_unique<SysInfoTool>());
     m_tools->addTool(std::make_unique<TextCodecTool>());
+    m_tools->addTool(std::make_unique<UrlParseTool>());
+    m_tools->addTool(std::make_unique<ColorConvertTool>());
+    m_tools->addTool(std::make_unique<SemverCompareTool>());
+    m_tools->addTool(std::make_unique<WhichTool>());
+    m_tools->addTool(std::make_unique<EnvVarTool>());
+    m_tools->addTool(std::make_unique<SunTimesTool>());
     if (Settings::instance().searchEnabled()) {
         KagiSearchProvider *provider = searchProvider();
         m_tools->addTool(std::make_unique<WebSearchTool>(provider));
@@ -666,6 +691,17 @@ void MainWindow::refreshTools()
         m_tools->addTool(std::make_unique<ReadFileTool>());
         m_tools->addTool(std::make_unique<GlobTool>());
         m_tools->addTool(std::make_unique<GrepTool>());
+        m_tools->addTool(std::make_unique<FileStatTool>());
+        m_tools->addTool(std::make_unique<HashFileTool>());
+        m_tools->addTool(std::make_unique<SqliteQueryTool>());
+        m_tools->addTool(std::make_unique<JsonQueryTool>());
+        m_tools->addTool(std::make_unique<CsvQueryTool>());
+        m_tools->addTool(std::make_unique<GitInfoTool>());
+        m_tools->addTool(std::make_unique<XmlQueryTool>());
+        m_tools->addTool(std::make_unique<TomlQueryTool>());
+        m_tools->addTool(std::make_unique<YamlQueryTool>());
+        m_tools->addTool(std::make_unique<TextStatsTool>());
+        m_tools->addTool(std::make_unique<TokenCountTool>());
     }
     m_tools->setApprovalMode(approvalModeFromString(Settings::instance().approvalMode()));
     m_tools->setAskClipboard(Settings::instance().askClipboard());

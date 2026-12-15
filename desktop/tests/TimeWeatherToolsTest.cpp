@@ -41,6 +41,15 @@ private Q_SLOTS:
     void differenceNegative();
     void addDays();
     void addMonths();
+    void parseIsoDate();
+    void parseIsoDateTime();
+    void parseKeywords();
+    void parseWeekdays();
+    void parseRelative();
+    void parseCaseInsensitive();
+    void parseUnknownText();
+    void parseMissingText();
+    void parseInvalidTimezone();
     void rejectsBadArguments();
 };
 
@@ -61,6 +70,7 @@ void TimeToolTest::metadata()
     QVERIFY(properties.contains(QStringLiteral("end_date")));
     QVERIFY(properties.contains(QStringLiteral("amount")));
     QVERIFY(properties.contains(QStringLiteral("unit")));
+    QVERIFY(properties.contains(QStringLiteral("text")));
 
     QCOMPARE(schema.value(QStringLiteral("additionalProperties")).toBool(), false);
 
@@ -132,6 +142,184 @@ void TimeToolTest::addMonths()
 
     QVERIFY(result.ok);
     QVERIFY(result.output.contains(QStringLiteral("2026-02-28")));
+}
+
+void TimeToolTest::parseIsoDate()
+{
+    TimeTool tool(fixedClock());
+    const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                        {"text", "2026-12-25"},
+                                                        {"timezone", "UTC"}});
+
+    QVERIFY(result.ok);
+    QVERIFY(result.output.startsWith(QStringLiteral("2026-12-25 (Friday), epoch ")));
+    const qint64 expected =
+        QDateTime(QDate(2026, 12, 25), QTime(0, 0), QTimeZone::utc()).toSecsSinceEpoch();
+    QVERIFY(result.output.endsWith(QString::number(expected)));
+}
+
+void TimeToolTest::parseIsoDateTime()
+{
+    TimeTool tool(fixedClock());
+    const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                        {"text", "2026-12-25T18:30:00"},
+                                                        {"timezone", "UTC"}});
+
+    QVERIFY(result.ok);
+    QVERIFY(result.output.startsWith(QStringLiteral("2026-12-25T18:30:00 (Friday), epoch ")));
+    const qint64 expected =
+        QDateTime(QDate(2026, 12, 25), QTime(18, 30, 0), QTimeZone::utc()).toSecsSinceEpoch();
+    QVERIFY(result.output.endsWith(QString::number(expected)));
+}
+
+void TimeToolTest::parseKeywords()
+{
+    TimeTool tool(fixedClock());
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "today"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-13 (Sunday)")));
+    }
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "tomorrow"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-14 (Monday)")));
+    }
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "yesterday"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-12 (Saturday)")));
+    }
+}
+
+void TimeToolTest::parseWeekdays()
+{
+    TimeTool tool(fixedClock());
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "friday"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-18")));
+    }
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "next monday"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-14")));
+    }
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "last friday"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-11")));
+    }
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "sunday"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-20")));
+    }
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "last sunday"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-06")));
+    }
+}
+
+void TimeToolTest::parseRelative()
+{
+    TimeTool tool(fixedClock());
+
+    const struct {
+        const char *text;
+        const char *prefix;
+    } cases[] = {
+        {"+3d", "2026-12-16"},   {"-2w", "2026-11-29"},
+        {"in 2 weeks", "2026-12-27"}, {"2 days ago", "2026-12-11"},
+        {"+1m", "2027-01-13"},   {"-1y", "2025-12-13"},
+    };
+
+    for (const auto &testCase : cases) {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", testCase.text},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QString::fromLatin1(testCase.prefix)));
+    }
+}
+
+void TimeToolTest::parseCaseInsensitive()
+{
+    TimeTool tool(fixedClock());
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "TOMORROW"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-14 (Monday)")));
+    }
+
+    {
+        const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                            {"text", "Next Friday"},
+                                                            {"timezone", "UTC"}});
+        QVERIFY(result.ok);
+        QVERIFY(result.output.startsWith(QStringLiteral("2026-12-18 (Friday)")));
+    }
+}
+
+void TimeToolTest::parseUnknownText()
+{
+    TimeTool tool(fixedClock());
+    const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                        {"text", "someday"},
+                                                        {"timezone", "UTC"}});
+
+    QVERIFY(!result.ok);
+    QVERIFY(result.error.contains(QStringLiteral("cannot parse \"someday\"")));
+    QVERIFY(result.error.contains(QStringLiteral("supported forms")));
+}
+
+void TimeToolTest::parseMissingText()
+{
+    TimeTool tool(fixedClock());
+    const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                        {"timezone", "UTC"}});
+
+    QVERIFY(!result.ok);
+    QVERIFY(result.error.contains(QStringLiteral("text is required for operation \"parse\"")));
+}
+
+void TimeToolTest::parseInvalidTimezone()
+{
+    TimeTool tool(fixedClock());
+    const ToolResult result = runTool(tool, QJsonObject{{"operation", "parse"},
+                                                        {"text", "today"},
+                                                        {"timezone", "Mars/Base"}});
+
+    QVERIFY(!result.ok);
+    QVERIFY(result.error.contains(QStringLiteral("unknown timezone")));
 }
 
 void TimeToolTest::rejectsBadArguments()

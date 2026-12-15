@@ -1,13 +1,213 @@
 #include "TimeTool.h"
 
 #include <QDate>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QLocale>
+#include <QRegularExpression>
+#include <QStringList>
+#include <QTime>
 #include <QTimeZone>
 
 #include <cmath>
 
 namespace {
+
+// English weekday names, matching QDate::dayOfWeek() order (Monday == 1).
+const QStringList &weekdayNames()
+{
+    static const QStringList names{
+        QStringLiteral("monday"),   QStringLiteral("tuesday"), QStringLiteral("wednesday"),
+        QStringLiteral("thursday"), QStringLiteral("friday"),  QStringLiteral("saturday"),
+        QStringLiteral("sunday")};
+    return names;
+}
+
+bool weekdayFromName(const QString &name, int *dayOfWeek)
+{
+    QString key = name.trimmed().toLower();
+    if (key.endsWith(QLatin1Char('.')))
+        key.chop(1);
+    if (key.isEmpty())
+        return false;
+
+    const QStringList &names = weekdayNames();
+    for (int i = 0; i < names.size(); ++i) {
+        if (key == names.at(i)) {
+            if (dayOfWeek)
+                *dayOfWeek = i + 1;
+            return true;
+        }
+    }
+
+    if (key.size() == 3) {
+        for (int i = 0; i < names.size(); ++i) {
+            if (names.at(i).startsWith(key)) {
+                if (dayOfWeek)
+                    *dayOfWeek = i + 1;
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+struct ParsedDate {
+    QDate date;
+    QTime time;
+    bool hasTime = false;
+};
+
+// Returns false when the text cannot be interpreted.
+bool parseDateExpression(const QString &text, const QDate &today, ParsedDate *out,
+                         QString *error)
+{
+    const QString trimmed = text.trimmed();
+
+    const QString cannotParse =
+        QStringLiteral("cannot parse \"%1\"; supported forms are YYYY-MM-DD, "
+                       "YYYY-MM-DDTHH:MM[:SS], today, tomorrow, yesterday, "
+                       "[next|last] <weekday>, +3d, -2w, \"in 2 weeks\", \"3 days ago\"")
+            .arg(trimmed);
+
+    auto fail = [&](const QString &reason) {
+        if (error)
+            *error = reason;
+        return false;
+    };
+
+    if (trimmed.contains(QLatin1Char('T'))) {
+        const QDateTime isoDateTime = QDateTime::fromString(trimmed, Qt::ISODate);
+        if (isoDateTime.isValid()) {
+            out->date = isoDateTime.date();
+            out->time = isoDateTime.time();
+            out->hasTime = true;
+            return true;
+        }
+    }
+
+    const QDate isoDate = QDate::fromString(trimmed, Qt::ISODate);
+    if (isoDate.isValid()) {
+        out->date = isoDate;
+        out->time = QTime(0, 0);
+        out->hasTime = false;
+        return true;
+    }
+
+    const QString lower = trimmed.toLower();
+    if (lower == QStringLiteral("today") || lower == QStringLiteral("tomorrow")
+        || lower == QStringLiteral("yesterday")) {
+        QDate date = today;
+        if (lower == QStringLiteral("tomorrow"))
+            date = today.addDays(1);
+        else if (lower == QStringLiteral("yesterday"))
+            date = today.addDays(-1);
+        if (!date.isValid())
+            return fail(QStringLiteral("date arithmetic is out of range"));
+        out->date = date;
+        out->time = QTime(0, 0);
+        out->hasTime = false;
+        return true;
+    }
+
+    {
+        const QStringList parts = trimmed.split(QRegularExpression(QStringLiteral("\\s+")),
+                                                Qt::SkipEmptyParts);
+        if (parts.size() == 1 || parts.size() == 2) {
+            int direction = 0; // 0 == bare/next, -1 == last, 2 == invalid prefix
+            const QString name = parts.last();
+            if (parts.size() == 2) {
+                const QString prefix = parts.first().toLower();
+                if (prefix == QStringLiteral("next"))
+                    direction = 0;
+                else if (prefix == QStringLiteral("last"))
+                    direction = -1;
+                else
+                    direction = 2;
+            }
+
+            int target = 0;
+            if (direction != 2 && weekdayFromName(name, &target)) {
+                int delta;
+                if (direction == 0) {
+                    delta = (target - today.dayOfWeek() + 7) % 7;
+                    if (delta == 0)
+                        delta = 7;
+                } else {
+                    delta = (today.dayOfWeek() - target + 7) % 7;
+                    if (delta == 0)
+                        delta = 7;
+                    delta = -delta;
+                }
+                const QDate date = today.addDays(delta);
+                if (!date.isValid())
+                    return fail(QStringLiteral("date arithmetic is out of range"));
+                out->date = date;
+                out->time = QTime(0, 0);
+                out->hasTime = false;
+                return true;
+            }
+        }
+    }
+
+    {
+        static const QRegularExpression compact(
+            QStringLiteral("^([+-]?\\d+)\\s*(d|days?|w|weeks?|m|months?|y|years?)$"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression inFuture(
+            QStringLiteral("^in\\s+(\\d+)\\s+(d|days?|w|weeks?|m|months?|y|years?)$"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression ago(
+            QStringLiteral("^(\\d+)\\s+(d|days?|w|weeks?|m|months?|y|years?)\\s+ago$"),
+            QRegularExpression::CaseInsensitiveOption);
+
+        qint64 amount = 0;
+        QString unit;
+        QRegularExpressionMatch match = compact.match(trimmed);
+        if (match.hasMatch()) {
+            amount = match.captured(1).toLongLong();
+            unit = match.captured(2).toLower();
+        } else {
+            match = inFuture.match(trimmed);
+            if (match.hasMatch()) {
+                amount = match.captured(1).toLongLong();
+                unit = match.captured(2).toLower();
+            } else {
+                match = ago.match(trimmed);
+                if (match.hasMatch()) {
+                    amount = -match.captured(1).toLongLong();
+                    unit = match.captured(2).toLower();
+                }
+            }
+        }
+
+        if (!unit.isEmpty()) {
+            if (std::abs(amount) > 1000000)
+                return fail(cannotParse);
+
+            QDate date = today;
+            if (unit.startsWith(QLatin1Char('d')))
+                date = today.addDays(amount);
+            else if (unit.startsWith(QLatin1Char('w')))
+                date = today.addDays(7 * amount);
+            else if (unit.startsWith(QLatin1Char('m')))
+                date = today.addMonths(static_cast<int>(amount));
+            else if (unit.startsWith(QLatin1Char('y')))
+                date = today.addYears(static_cast<int>(amount));
+
+            if (!date.isValid())
+                return fail(QStringLiteral("date arithmetic is out of range"));
+
+            out->date = date;
+            out->time = QTime(0, 0);
+            out->hasTime = false;
+            return true;
+        }
+    }
+
+    return fail(cannotParse);
+}
 
 QTimeZone resolveTimeZone(const QString &name)
 {
@@ -41,7 +241,10 @@ QString TimeTool::description() const
         "operation=\"add\" adds amount units (days, weeks, months, years) to date (default "
         "today). Dates are YYYY-MM-DD. timezone accepts an IANA id such as \"Europe/Berlin\", "
         "or \"local\"/\"UTC\"; it defaults to local. Use this instead of guessing today's "
-        "date.");
+        "date. "
+        "operation=\"parse\" interprets a date expression: YYYY-MM-DD, "
+        "YYYY-MM-DDTHH:MM[:SS], today, tomorrow, yesterday, [next|last] <weekday>, "
+        "+3d, -2w, \"in 2 weeks\" or \"3 days ago\".");
 }
 
 QJsonObject TimeTool::parameterSchema() const
@@ -53,11 +256,11 @@ QJsonObject TimeTool::parameterSchema() const
         QJsonObject{
             {QStringLiteral("type"), QStringLiteral("string")},
             {QStringLiteral("description"),
-             QStringLiteral("Operation to perform: \"current\", \"difference\" or \"add\". "
-                            "Defaults to \"current\".")},
+             QStringLiteral("Operation to perform: \"current\", \"difference\", \"add\" or "
+                            "\"parse\". Defaults to \"current\".")},
             {QStringLiteral("enum"),
              QJsonArray{QStringLiteral("current"), QStringLiteral("difference"),
-                        QStringLiteral("add")}},
+                        QStringLiteral("add"), QStringLiteral("parse")}},
             {QStringLiteral("default"), QStringLiteral("current")}});
 
     properties.insert(
@@ -100,6 +303,14 @@ QJsonObject TimeTool::parameterSchema() const
              QJsonArray{QStringLiteral("days"), QStringLiteral("weeks"),
                         QStringLiteral("months"), QStringLiteral("years")}},
             {QStringLiteral("default"), QStringLiteral("days")}});
+
+    properties.insert(
+        QStringLiteral("text"),
+        QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("string")},
+            {QStringLiteral("description"),
+             QStringLiteral("Date expression to interpret for operation=\"parse\", for example "
+                            "\"tomorrow\", \"next friday\" or \"3 days ago\".")}});
 
     QJsonObject schema;
     schema.insert(QStringLiteral("type"), QStringLiteral("object"));
@@ -267,6 +478,39 @@ void TimeTool::run(const QJsonObject &arguments,
                                    .arg(unit)
                                    .arg(result.toString(Qt::ISODate))
                                    .arg(weekday);
+        done(ToolResult{true, output, {}});
+        return;
+    }
+
+    if (op == QStringLiteral("parse")) {
+        const QString text = arguments.value(QStringLiteral("text")).toString().trimmed();
+        if (text.isEmpty()) {
+            done(ToolResult{false, {},
+                            QStringLiteral("text is required for operation \"parse\"")});
+            return;
+        }
+
+        const QDate today = nowUtc.toTimeZone(tz).date();
+        ParsedDate parsed;
+        QString error;
+        if (!parseDateExpression(text, today, &parsed, &error)) {
+            done(ToolResult{false, {}, error});
+            return;
+        }
+
+        const QTime time = parsed.hasTime ? parsed.time : QTime(0, 0);
+        QDateTime moment(parsed.date, time, tz);
+        if (!moment.isValid())
+            moment = QDateTime(parsed.date, time.addSecs(3600), tz);
+
+        const QString weekday =
+            QLocale::system().dayName(parsed.date.dayOfWeek(), QLocale::LongFormat);
+        const QString stamp = parsed.hasTime
+            ? moment.toString(QStringLiteral("yyyy-MM-dd'T'HH:mm:ss"))
+            : parsed.date.toString(Qt::ISODate);
+        const QString output = QStringLiteral("%1 (%2), epoch %3")
+                                   .arg(stamp, weekday)
+                                   .arg(moment.toSecsSinceEpoch());
         done(ToolResult{true, output, {}});
         return;
     }

@@ -39,6 +39,48 @@ bool readBool(const QJsonObject &arguments, const QString &key, bool defaultValu
     return true;
 }
 
+QString truncateOutput(const QString &text)
+{
+    QByteArray bytes = text.toUtf8();
+    if (bytes.size() <= kMaxOutputBytes)
+        return text;
+    const QByteArray marker = QStringLiteral("\n[truncated at 50 KiB]").toUtf8();
+    int limit = kMaxOutputBytes - marker.size();
+    if (limit < 0)
+        limit = 0;
+    QByteArray cut = bytes.left(limit);
+    while (!cut.isEmpty() && (static_cast<unsigned char>(cut.back()) & 0xC0) == 0x80)
+        cut.chop(1);
+    return QString::fromUtf8(cut) + QStringLiteral("\n[truncated at 50 KiB]");
+}
+
+QString expandReplacement(const QString &replacement, const QRegularExpressionMatch &match)
+{
+    QString out;
+    for (int i = 0; i < replacement.size(); ++i) {
+        const QChar c = replacement.at(i);
+        if (c != QLatin1Char('\\') || i + 1 >= replacement.size()) {
+            out.append(c);
+            continue;
+        }
+        const QChar next = replacement.at(i + 1);
+        if (next.isDigit()) {
+            const int group = next.digitValue();
+            if (group <= match.lastCapturedIndex())
+                out.append(match.captured(group));
+            ++i;
+            continue;
+        }
+        if (next == QLatin1Char('\\')) {
+            out.append(QLatin1Char('\\'));
+            ++i;
+            continue;
+        }
+        out.append(c);
+    }
+    return out;
+}
+
 } // namespace
 
 QString RegexTool::name() const
@@ -51,7 +93,9 @@ QString RegexTool::description() const
     return QStringLiteral(
         "Test a regular expression against text and return the matches with their 1-based "
         "line/column positions and capture groups. Supports case-insensitive, multiline and "
-        "dot-matches-newline options.");
+        "dot-matches-newline options. When `replacement` is given, the tool returns the text "
+        "with the matches replaced instead of the match list; back-references in the "
+        "replacement use \\1 … \\9.");
 }
 
 QJsonObject RegexTool::parameterSchema() const
@@ -82,6 +126,17 @@ QJsonObject RegexTool::parameterSchema() const
         {QStringLiteral("maximum"), 1000},
         {QStringLiteral("default"), kDefaultMax},
         {QStringLiteral("description"), QStringLiteral("Maximum number of matches to return.")}});
+    properties.insert(QStringLiteral("replacement"), QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"),
+         QStringLiteral("Replacement text. When present the tool returns the substituted text "
+                        "instead of the match list. Back-references use \\1 … \\9; \\\\ is a "
+                        "literal backslash.")}});
+    properties.insert(QStringLiteral("replace_all"), QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("boolean")},
+        {QStringLiteral("default"), true},
+        {QStringLiteral("description"),
+         QStringLiteral("Replace every match (default) or only the first one.")}});
 
     QJsonObject schema;
     schema.insert(QStringLiteral("type"), QStringLiteral("object"));
@@ -132,10 +187,12 @@ void RegexTool::run(const QJsonObject &arguments,
     bool ignoreCase = false;
     bool multiline = false;
     bool dotall = false;
+    bool replaceAll = true;
     QString error;
     if (!readBool(arguments, QStringLiteral("ignore_case"), false, &ignoreCase, &error)
         || !readBool(arguments, QStringLiteral("multiline"), false, &multiline, &error)
-        || !readBool(arguments, QStringLiteral("dotall"), false, &dotall, &error)) {
+        || !readBool(arguments, QStringLiteral("dotall"), false, &dotall, &error)
+        || !readBool(arguments, QStringLiteral("replace_all"), true, &replaceAll, &error)) {
         done(ToolResult{false, {}, error});
         return;
     }
@@ -154,6 +211,31 @@ void RegexTool::run(const QJsonObject &arguments,
                         QStringLiteral("invalid regex: %1 (offset %2)")
                             .arg(re.errorString())
                             .arg(re.patternErrorOffset())});
+        return;
+    }
+
+    const QJsonValue replacementValue = arguments.value(QStringLiteral("replacement"));
+    if (!replacementValue.isUndefined() && !replacementValue.isNull()) {
+        const QString replacement = replacementValue.toString();
+        QRegularExpressionMatchIterator it = re.globalMatch(text);
+        QString result;
+        int last = 0;
+        int replaced = 0;
+        while (it.hasNext()) {
+            const QRegularExpressionMatch match = it.next();
+            if (!replaceAll && replaced >= 1)
+                break;
+            result += text.mid(last, match.capturedStart(0) - last);
+            result += expandReplacement(replacement, match);
+            last = match.capturedEnd(0);
+            ++replaced;
+        }
+        if (replaced == 0) {
+            done(ToolResult{true, QStringLiteral("No matches."), {}});
+            return;
+        }
+        result += text.mid(last);
+        done(ToolResult{true, truncateOutput(result), {}});
         return;
     }
 
@@ -204,19 +286,7 @@ void RegexTool::run(const QJsonObject &arguments,
 
     QString result = output.join(QLatin1Char('\n'));
 
-    QByteArray bytes = result.toUtf8();
-    if (bytes.size() > kMaxOutputBytes) {
-        const QByteArray marker = QStringLiteral("\n[truncated at 50 KiB]").toUtf8();
-        int limit = kMaxOutputBytes - marker.size();
-        if (limit < 0)
-            limit = 0;
-        QByteArray cut = bytes.left(limit);
-        while (!cut.isEmpty() && (static_cast<unsigned char>(cut.back()) & 0xC0) == 0x80)
-            cut.chop(1);
-        result = QString::fromUtf8(cut) + QStringLiteral("\n[truncated at 50 KiB]");
-    }
-
-    done(ToolResult{true, result, {}});
+    done(ToolResult{true, truncateOutput(result), {}});
 }
 
 void RegexTool::cancel()

@@ -39,6 +39,28 @@ set(ASSISTANT_SOURCES
     src/ProcessCapture.cpp
     src/FsPath.h
     src/FsPath.cpp
+    src/FileStatTool.h
+    src/FileStatTool.cpp
+    src/HashFileTool.h
+    src/HashFileTool.cpp
+    src/SqliteQueryTool.h
+    src/SqliteQueryTool.cpp
+    src/JsonQueryTool.h
+    src/JsonQueryTool.cpp
+    src/CsvQueryTool.h
+    src/CsvQueryTool.cpp
+    src/GitInfoTool.h
+    src/GitInfoTool.cpp
+    src/XmlQueryTool.h
+    src/XmlQueryTool.cpp
+    src/TomlQueryTool.h
+    src/TomlQueryTool.cpp
+    src/YamlQueryTool.h
+    src/YamlQueryTool.cpp
+    src/TextStatsTool.h
+    src/TextStatsTool.cpp
+    src/TokenCountTool.h
+    src/TokenCountTool.cpp
     src/ListDirTool.h
     src/ListDirTool.cpp
     src/ReadFileTool.h
@@ -60,6 +82,18 @@ set(ASSISTANT_SOURCES
     src/RegexTool.cpp
     src/TextCodecTool.h
     src/TextCodecTool.cpp
+    src/UrlParseTool.h
+    src/UrlParseTool.cpp
+    src/ColorConvertTool.h
+    src/ColorConvertTool.cpp
+    src/SemverCompareTool.h
+    src/SemverCompareTool.cpp
+    src/WhichTool.h
+    src/WhichTool.cpp
+    src/EnvVarTool.h
+    src/EnvVarTool.cpp
+    src/SunTimesTool.h
+    src/SunTimesTool.cpp
     src/UnitConverter.h
     src/UnitConverter.cpp
     src/UnitConvertTool.h
@@ -74,6 +108,8 @@ set(ASSISTANT_SOURCES
     src/WeatherTool.cpp
     src/DictionaryTool.h
     src/DictionaryTool.cpp
+    src/WikiSummaryTool.h
+    src/WikiSummaryTool.cpp
     src/NetDiagTool.h
     src/NetDiagTool.cpp
     src/SecretStore.h
@@ -202,6 +238,56 @@ target_link_libraries(assistant_fstools_test PRIVATE Qt6::Core Qt6::Test)
 
 add_test(NAME fstools COMMAND assistant_fstools_test)
 
+qt_add_executable(assistant_gittool_test
+    tests/GitInfoToolTest.cpp
+    src/GitInfoTool.cpp
+    src/ProcessCapture.cpp
+    src/FsPath.cpp
+)
+
+target_include_directories(assistant_gittool_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_gittool_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME gittool COMMAND assistant_gittool_test)
+
+qt_add_executable(assistant_structureddata_test
+    tests/StructuredDataToolsTest.cpp
+    src/XmlQueryTool.cpp
+    src/TomlQueryTool.cpp
+    src/YamlQueryTool.cpp
+    src/FsPath.cpp
+)
+
+target_include_directories(assistant_structureddata_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_structureddata_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME structureddata COMMAND assistant_structureddata_test)
+
+qt_add_executable(assistant_filetools_test
+    tests/FileToolsTest.cpp
+    src/FileStatTool.cpp
+    src/HashFileTool.cpp
+    src/FsPath.cpp
+)
+
+target_include_directories(assistant_filetools_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_filetools_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME filetools COMMAND assistant_filetools_test)
+
+qt_add_executable(assistant_dataquery_test
+    tests/DataQueryToolsTest.cpp
+    src/SqliteQueryTool.cpp
+    src/JsonQueryTool.cpp
+    src/CsvQueryTool.cpp
+    src/FsPath.cpp
+)
+
+target_include_directories(assistant_dataquery_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_dataquery_test PRIVATE Qt6::Core Qt6::Sql Qt6::Test)
+
+add_test(NAME dataquery COMMAND assistant_dataquery_test)
+
 qt_add_executable(assistant_diff_test
     tests/DiffToolTest.cpp
     src/DiffTool.cpp
@@ -283,6 +369,33 @@ target_link_libraries(assistant_textcodec_test PRIVATE Qt6::Core Qt6::Test)
 
 add_test(NAME textcodec COMMAND assistant_textcodec_test)
 
+qt_add_executable(assistant_devutil_test
+    tests/DevUtilToolsTest.cpp
+    src/UrlParseTool.cpp
+    src/ColorConvertTool.cpp
+    src/SemverCompareTool.cpp
+    src/TextStatsTool.cpp
+    src/TokenCountTool.cpp
+    src/FsPath.cpp
+)
+
+target_include_directories(assistant_devutil_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_devutil_test PRIVATE Qt6::Gui Qt6::Core Qt6::Test)
+
+add_test(NAME devutil COMMAND assistant_devutil_test)
+set_tests_properties(devutil PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(assistant_sysenv_test
+    tests/SysTextToolsTest.cpp
+    src/WhichTool.cpp
+    src/EnvVarTool.cpp
+    src/SunTimesTool.cpp
+)
+
+target_include_directories(assistant_sysenv_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_sysenv_test PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME sysenv COMMAND assistant_sysenv_test)
+
 qt_add_executable(assistant_timeweather_test
     tests/TimeWeatherToolsTest.cpp
     src/TimeTool.cpp
@@ -297,6 +410,7 @@ add_test(NAME timeweather COMMAND assistant_timeweather_test)
 qt_add_executable(assistant_netdiag_test
     tests/NetDiagToolTest.cpp
     src/NetDiagTool.cpp
+    src/ProcessCapture.cpp
 )
 
 target_include_directories(assistant_netdiag_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -363,4 +477,14 @@ target_include_directories(assistant_dictionary_test PRIVATE ${CMAKE_CURRENT_SOU
 target_link_libraries(assistant_dictionary_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 
 add_test(NAME dictionary COMMAND assistant_dictionary_test)
+
+qt_add_executable(assistant_wiki_test
+    tests/WikiSummaryToolTest.cpp
+    src/WikiSummaryTool.cpp
+)
+
+target_include_directories(assistant_wiki_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_wiki_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+
+add_test(NAME wiki COMMAND assistant_wiki_test)
 
