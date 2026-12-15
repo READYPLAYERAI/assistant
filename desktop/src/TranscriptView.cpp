@@ -1,6 +1,7 @@
 #include "TranscriptView.h"
 
 #include "TimeFormat.h"
+#include "ToolPresentation.h"
 
 #include <KColorScheme>
 
@@ -183,34 +184,6 @@ QJsonArray TranscriptView::parseToolCalls(const QString &json)
     return doc.isArray() ? doc.array() : QJsonArray();
 }
 
-QString TranscriptView::toolActionLabel(const QJsonObject &call)
-{
-    const QJsonObject function = call.value(QStringLiteral("function")).toObject();
-    const QString name = function.value(QStringLiteral("name")).toString();
-    const QString raw = function.value(QStringLiteral("arguments")).toString();
-    const QJsonObject arguments = QJsonDocument::fromJson(raw.toUtf8()).object();
-
-    if (name == QStringLiteral("web_search")) {
-        const QString query = arguments.value(QStringLiteral("query")).toString().simplified();
-        return QStringLiteral("searching for \"%1\"").arg(query);
-    }
-    if (name == QStringLiteral("fetch_page")) {
-        const QString url = arguments.value(QStringLiteral("url")).toString().simplified();
-        return QStringLiteral("reading %1").arg(url);
-    }
-
-    QString value;
-    for (auto it = arguments.begin(); it != arguments.end(); ++it) {
-        if (it.value().isString() && !it.value().toString().isEmpty()) {
-            value = it.value().toString().simplified();
-            break;
-        }
-    }
-    if (value.isEmpty())
-        return QStringLiteral("using %1").arg(name);
-    return QStringLiteral("using %1 \"%2\"").arg(name, value);
-}
-
 void TranscriptView::rememberToolCalls(const QString &toolCallsJson)
 {
     const QJsonArray calls = parseToolCalls(toolCallsJson);
@@ -219,17 +192,23 @@ void TranscriptView::rememberToolCalls(const QString &toolCallsJson)
         const QString id = call.value(QStringLiteral("id")).toString();
         if (id.isEmpty())
             continue;
-        m_toolCallLabels.insert(id, toolActionLabel(call));
+        m_toolCallLabels.insert(id, toolpres::actionLabel(call));
     }
 }
 
 void TranscriptView::renderDimLine(const QDateTime &localTime, const QString &nick,
                                    const QString &body)
 {
+    renderDimLine(localTime, nick, body, m_dim);
+}
+
+void TranscriptView::renderDimLine(const QDateTime &localTime, const QString &nick,
+                                   const QString &body, const QColor &color)
+{
     renderDateIfNeeded(localTime);
 
     QTextCharFormat dimFormat;
-    dimFormat.setForeground(m_dim);
+    dimFormat.setForeground(color);
 
     QFont nickFont = font();
     nickFont.setBold(true);
@@ -255,7 +234,7 @@ void TranscriptView::renderPendingToolLines(const MessageRecord &message, const 
         const QString id = call.value(QStringLiteral("id")).toString();
         if (m_resolvedToolCalls.contains(id))
             continue;
-        const QString label = toolActionLabel(call);
+        const QString label = toolpres::actionLabel(call);
         const QString body = truncate(label, kToolLineMaxChars - 2) + QStringLiteral(" …");
         renderDimLine(local, QStringLiteral("tool"), body);
     }
@@ -265,6 +244,16 @@ void TranscriptView::renderToolResult(const MessageRecord &message)
 {
     const QDateTime local = parseMessageTime(message.sentAt, message.createdAt);
     const QString label = m_toolCallLabels.value(message.toolCallId);
+
+    if (message.status == QStringLiteral("denied")) {
+        const QString suffix = QStringLiteral(" → denied by you");
+        QString body = label.isEmpty()
+            ? QStringLiteral("tool")
+            : truncate(label, kToolLineMaxChars - suffix.size());
+        body = QStringLiteral("⚠ ") + body + suffix;
+        renderDimLine(local, QStringLiteral("tool"), body, m_negative);
+        return;
+    }
 
     QString summary;
     if (message.status == QStringLiteral("error")) {

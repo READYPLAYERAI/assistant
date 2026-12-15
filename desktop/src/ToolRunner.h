@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Tool.h"
+#include "ToolPolicy.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -8,6 +9,7 @@
 #include <QVector>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 class QTimer;
@@ -33,22 +35,43 @@ public:
     bool isRunning() const;
     void cancel();
 
+    // Approval gate. Off never asks; Smart asks per ToolPolicy; Strict asks for
+    // nearly every call. The UI answers asynchronously via resolveApproval().
+    void setApprovalMode(ApprovalMode mode);
+    ApprovalMode approvalMode() const;
+    void setAskClipboard(bool ask);
+    void setThreadId(const QString &threadId);
+    ApprovalStore &approvals();
+    const ApprovalStore &approvals() const;
+    bool isAwaitingApproval() const;
+    void resolveApproval(ApprovalKind kind);
+
 signals:
     void toolStarted(const QString &callId, const QString &name, const QJsonObject &arguments);
     void toolFinished(const QString &callId, const QString &name, const ToolResult &result);
     // Emitted exactly once after the last call, including for an empty batch,
     // a cancellation, and a timeout.
     void batchFinished();
+    void approvalRequired(const ApprovalRequest &request);
+    void approvalResolved(const ApprovalRequest &request, ApprovalKind kind);
 
 private:
     static constexpr int kMaxParallel = 8;
 
-    struct ParallelCall {
-        QJsonObject call;
+    // One parsed tool call, shared by the sequential and parallel paths.
+    // `arguments` is filled by parseCallArguments before the tool runs.
+    struct Call {
+        QJsonObject raw;
         QString callId;
         QString name;
-        QTimer *timer = nullptr;
+        QString argumentsRaw;
+        QJsonObject arguments;
+        bool argumentsValid = true;
+        QString argumentsError;
+        bool started = false;
         bool finished = false;
+        QTimer *timer = nullptr;
+        std::optional<ApprovalRequest> approval;
     };
 
     void runNext();
@@ -60,15 +83,23 @@ private:
     void completeParallelCall(int index, const ToolResult &result);
     void resetParallel();
     Tool *findTool(const QString &name) const;
+    void parseCallArguments(Call &call) const;
     static QJsonObject parseArguments(const QString &raw, QString *error);
 
     std::vector<std::unique_ptr<Tool>> m_tools;
-    QVector<QJsonObject> m_calls;
-    QVector<ParallelCall> m_parallel;
+    QVector<Call> m_calls;   // every call in the current batch
+    QVector<int> m_parallel; // indexes into m_calls, parallel path only
     int m_nextIndex = 0;
     int m_parallelNext = 0;
     int m_parallelActive = 0;
     bool m_running = false;
     bool m_currentFinished = true;
     QTimer *m_timeout = nullptr;
+
+    ApprovalStore m_approvals;
+    ApprovalMode m_approvalMode = ApprovalMode::Smart;
+    bool m_askClipboard = true;
+    bool m_awaitingApproval = false;
+    int m_currentIndex = -1;
+    ApprovalRequest m_pendingRequest;
 };

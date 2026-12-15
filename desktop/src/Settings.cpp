@@ -4,14 +4,32 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonValue>
 #include <QStandardPaths>
 #include <QStringList>
+
+#include <algorithm>
 
 namespace {
 
 QString defaultModel()
 {
     return QStringLiteral("~deepseek/deepseek-flash-latest");
+}
+
+QStringList normalizedKeys(const QStringList &keys)
+{
+    QStringList result;
+    for (const QString &key : keys) {
+        if (key.isEmpty())
+            continue;
+        if (result.contains(key))
+            continue;
+        result.append(key);
+    }
+    return result;
 }
 
 QString configDir()
@@ -161,6 +179,74 @@ void Settings::setFsToolsEnabled(bool enabled)
     m_settings.setValue(QStringLiteral("tools/filesystemEnabled"), enabled);
 }
 
+QString Settings::approvalMode() const
+{
+    const QString v =
+        m_settings.value(QStringLiteral("tools/approvalMode")).toString().trimmed().toLower();
+    if (v == QStringLiteral("off"))
+        return QStringLiteral("off");
+    if (v == QStringLiteral("strict"))
+        return QStringLiteral("strict");
+    return QStringLiteral("smart");
+}
+
+void Settings::setApprovalMode(const QString &mode)
+{
+    const QString v = mode.trimmed().toLower();
+    const bool known = v == QStringLiteral("smart") || v == QStringLiteral("strict")
+        || v == QStringLiteral("off");
+    m_settings.setValue(QStringLiteral("tools/approvalMode"),
+                        known ? v : QStringLiteral("smart"));
+}
+
+bool Settings::askClipboard() const
+{
+    return m_settings.value(QStringLiteral("approvals/askClipboard"), true).toBool();
+}
+
+void Settings::setAskClipboard(bool ask)
+{
+    m_settings.setValue(QStringLiteral("approvals/askClipboard"), ask);
+}
+
+QStringList Settings::alwaysAllowed() const
+{
+    const QVariant raw = m_settings.value(QStringLiteral("approvals/alwaysAllowed"));
+    // Defensive: accept a pre-existing QStringList variant as well as the
+    // canonical JSON-array-in-a-string form.
+    if (raw.typeId() == QMetaType::QStringList)
+        return normalizedKeys(raw.toStringList());
+
+    const QJsonDocument doc = QJsonDocument::fromJson(raw.toString().toUtf8());
+    if (!doc.isArray())
+        return {};
+
+    QStringList keys;
+    for (const QJsonValue &value : doc.array()) {
+        if (value.isString())
+            keys.append(value.toString());
+    }
+    return normalizedKeys(keys);
+}
+
+void Settings::setAlwaysAllowed(const QStringList &keys)
+{
+    QStringList normalized;
+    for (const QString &key : keys) {
+        const QString trimmed = key.trimmed();
+        if (trimmed.isEmpty())
+            continue;
+        if (normalized.contains(trimmed))
+            continue;
+        normalized.append(trimmed);
+    }
+    std::sort(normalized.begin(), normalized.end());
+
+    m_settings.setValue(QStringLiteral("approvals/alwaysAllowed"),
+                        QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(normalized))
+                                              .toJson(QJsonDocument::Compact)));
+}
+
 QString Settings::searchProvider() const
 {
     const QString v = m_settings.value(QStringLiteral("search/provider")).toString().trimmed();
@@ -228,6 +314,12 @@ void Settings::save()
         m_keyInKeyring = false;
         m_keyStorageWarning.clear();
     }
+
+    m_settings.setValue(QStringLiteral("tools/approvalMode"), approvalMode());
+    m_settings.setValue(QStringLiteral("approvals/askClipboard"), askClipboard());
+    m_settings.setValue(QStringLiteral("approvals/alwaysAllowed"),
+                        QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(alwaysAllowed()))
+                                              .toJson(QJsonDocument::Compact)));
 
     m_settings.sync();
 

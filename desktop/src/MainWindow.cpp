@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "ApprovalBar.h"
 #include "ConfigureDialog.h"
 #include "OpenRouterClient.h"
 #include "Settings.h"
@@ -37,6 +38,7 @@
 #include <KStandardAction>
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDialog>
@@ -75,6 +77,15 @@ namespace {
 // Tool-round cap disabled: the model decides when to stop researching.
 // Re-introduce a limit here once a sensible value has been established in practice.
 // constexpr int kMaxToolRounds = 5;
+
+ApprovalMode approvalModeFromString(const QString &mode)
+{
+    if (mode == QStringLiteral("strict"))
+        return ApprovalMode::Strict;
+    if (mode == QStringLiteral("off"))
+        return ApprovalMode::Off;
+    return ApprovalMode::Smart;
+}
 }
 
 void MainWindow::setupActions()
@@ -112,7 +123,8 @@ void MainWindow::configure()
     Settings &s = Settings::instance();
     ConfigureDialog dlg(this, s.apiKey(),
                         m_currentModel.isEmpty() ? s.model() : m_currentModel,
-                        s.rememberKey(), browserEngine(), searchProvider());
+                        s.rememberKey(), browserEngine(), searchProvider(),
+                        s.approvalMode(), s.askClipboard(), s.alwaysAllowed());
     if (dlg.exec() != QDialog::Accepted)
         return;
     s.setApiKey(dlg.apiKey());
@@ -123,6 +135,9 @@ void MainWindow::configure()
     s.setSearchNumResults(dlg.searchNumResults());
     s.setSearchFetchContent(dlg.searchFetchContent());
     s.setFsToolsEnabled(dlg.fsToolsEnabled());
+    s.setApprovalMode(dlg.approvalMode());
+    s.setAskClipboard(dlg.askClipboard());
+    s.setAlwaysAllowed(dlg.alwaysAllowed());
     s.save();
     m_currentModel = dlg.model().trimmed();
     if (m_storeOpen && !m_activeThreadId.isEmpty())
@@ -269,6 +284,10 @@ MainWindow::MainWindow(QWidget *parent)
     m_findBar->hide();
     rightLayout->addWidget(m_findBar);
 
+    m_approvalBar = new ApprovalBar(rightPane);
+    m_approvalBar->setObjectName(QStringLiteral("approvalBarView"));
+    rightLayout->addWidget(m_approvalBar);
+
     // Input row
     auto *inputLayout = new QHBoxLayout;
     m_input = new QPlainTextEdit(rightPane);
@@ -315,6 +334,11 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_tools, &ToolRunner::batchFinished, this, &MainWindow::onToolBatchFinished);
     connect(m_client, &OpenRouterClient::toolCallsReady, this, &MainWindow::onToolCallsReady);
 
+    connect(m_tools, &ToolRunner::approvalRequired, this, &MainWindow::onApprovalRequired);
+    connect(m_approvalBar, &ApprovalBar::decided, this, &MainWindow::onApprovalDecided);
+    connect(m_approvalBar, &ApprovalBar::dismissed, this,
+            [this] { onApprovalDecided(ApprovalKind::Deny); });
+
     connect(m_sendStopButton, &QToolButton::clicked, this, &MainWindow::onSendStopClicked);
 
     connect(m_findEdit, &QLineEdit::returnPressed, this, &MainWindow::findNextMatch);
@@ -324,7 +348,9 @@ MainWindow::MainWindow(QWidget *parent)
 
     auto *esc = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     connect(esc, &QShortcut::activated, this, [this] {
-        if (m_findBar->isVisible()) {
+        if (m_approvalBar && m_approvalBar->isShowing()) {
+            onApprovalDecided(ApprovalKind::Deny);
+        } else if (m_findBar->isVisible()) {
             hideFindBar();
         } else if (m_assistantStreaming) {
             stopStreaming();
@@ -511,6 +537,8 @@ void MainWindow::deleteThread(const QString &threadId)
 void MainWindow::loadThread(const QString &threadId)
 {
     m_activeThreadId = threadId;
+    if (m_tools)
+        m_tools->setThreadId(threadId);
     renderTranscript();
     refreshActiveThreadModel();
     updateWindowTitle();
@@ -639,6 +667,9 @@ void MainWindow::refreshTools()
         m_tools->addTool(std::make_unique<GlobTool>());
         m_tools->addTool(std::make_unique<GrepTool>());
     }
+    m_tools->setApprovalMode(approvalModeFromString(Settings::instance().approvalMode()));
+    m_tools->setAskClipboard(Settings::instance().askClipboard());
+    m_tools->approvals().loadAlways(Settings::instance().alwaysAllowed());
     m_toolsReady = true;
 }
 
@@ -725,6 +756,11 @@ void MainWindow::sendMessage()
     statusBar()->showMessage(tr("Contacting %1…").arg(model));
 
     reloadThreadList();
+    ensureTools();
+    m_tools->setThreadId(m_activeThreadId);
+    m_tools->setApprovalMode(approvalModeFromString(Settings::instance().approvalMode()));
+    m_tools->setAskClipboard(Settings::instance().askClipboard());
+    m_tools->approvals().beginTurn();
     m_toolRound = 0;
     m_toolCancelled = false;
     continueTurn();
@@ -745,6 +781,11 @@ void MainWindow::continueTurn()
 
 void MainWindow::finishTurn()
 {
+    if (m_pendingApprovalValid) {
+        m_pendingApprovalValid = false;
+        if (m_approvalBar)
+            m_approvalBar->clear();
+    }
     m_streamWriteTimer->stop();
     m_stopRequested = false;
     m_toolCancelled = false;
@@ -808,6 +849,12 @@ void MainWindow::stopStreaming()
     m_stopRequested = true;
     m_toolCancelled = true;
     m_sendStopButton->setEnabled(false);
+
+    if (m_pendingApprovalValid) {
+        m_pendingApprovalValid = false;
+        if (m_approvalBar)
+            m_approvalBar->clear();
+    }
 
     if (toolsRunning)
         m_tools->cancel();
@@ -951,6 +998,42 @@ void MainWindow::onToolCallsReady(const QString &assistantText, const QJsonArray
     m_tools->execute(toolCalls);
 }
 
+void MainWindow::onApprovalRequired(const ApprovalRequest &request)
+{
+    if (!m_approvalBar)
+        return;
+
+    m_pendingApproval = request;
+    m_pendingApprovalValid = true;
+    m_approvalBar->showRequest(request, 1, request.remainingInBatch + 1);
+    statusBar()->showMessage(tr("Waiting for approval…"));
+    QApplication::alert(this);
+}
+
+void MainWindow::onApprovalDecided(ApprovalKind kind)
+{
+    if (!m_pendingApprovalValid || !m_tools)
+        return;
+
+    const ApprovalRequest request = m_pendingApproval;
+    m_pendingApprovalValid = false;
+    if (m_approvalBar)
+        m_approvalBar->clear();
+    statusBar()->showMessage(tr("Running tools…"));
+
+    if (kind == ApprovalKind::AlwaysAllow) {
+        Settings &settings = Settings::instance();
+        QStringList keys = settings.alwaysAllowed();
+        if (!keys.contains(request.grantKey)) {
+            keys.append(request.grantKey);
+            settings.setAlwaysAllowed(keys);
+            settings.save();
+        }
+    }
+
+    m_tools->resolveApproval(kind);
+}
+
 void MainWindow::onToolFinished(const QString &callId, const QString &name,
                                 const ToolResult &result)
 {
@@ -960,13 +1043,15 @@ void MainWindow::onToolFinished(const QString &callId, const QString &name,
         return;
 
     const QString text = result.ok ? result.output : result.error;
+    const QString status = result.denied ? QStringLiteral("denied")
+        : result.ok                    ? QStringLiteral("complete")
+                                       : QStringLiteral("error");
     const QString id = m_store.createMessage(
-        m_streamThreadId, QStringLiteral("tool"),
-        result.ok ? QStringLiteral("complete") : QStringLiteral("error"),
+        m_streamThreadId, QStringLiteral("tool"), status,
         text.isEmpty() ? QStringLiteral("(no output)") : text,
         m_turnModel, m_streamMessageId, QString(), callId);
 
-    if (!id.isEmpty() && !result.ok)
+    if (!id.isEmpty() && !result.ok && !result.denied)
         m_store.setMessageStatus(id, QStringLiteral("error"), result.error);
 
     if (m_streamThreadId == m_activeThreadId)
@@ -1041,6 +1126,11 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_pendingApprovalValid) {
+        m_pendingApprovalValid = false;
+        if (m_approvalBar)
+            m_approvalBar->clear();
+    }
     Settings::instance().save();
     KConfigGroup cfg(KSharedConfig::openConfig(), QStringLiteral("MainWindow"));
     cfg.writeEntry("SplitterState", m_splitter->saveState());

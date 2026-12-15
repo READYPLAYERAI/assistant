@@ -15,7 +15,7 @@
 // shell command, sends a request that changes remote state, edits settings,
 // moves windows, injects input — you MUST:
 //   1. override isConcurrentSafe() to return false;
-//   2. add an explicit user-approval gate before the tool runs;
+//   2. declare riskLevel() >= ToolRisk::Mutating; ToolRunner's approval gate (see ToolPolicy) then asks the user before the call runs;
 //   3. guarantee the call never overlaps another call, including a reader that
 //      could observe half-written state;
 //   4. add tests that interleave the mutating call with a read-only one and
@@ -23,10 +23,16 @@
 // Until (3) and (4) exist the parallel path is unsafe for that tool.
 // ──────────────────────────────────────────────────────────────────────────────
 
+// Risk floor declared by a tool implementation. Ordered from least to most
+// dangerous. ToolRunner treats this as a floor: ToolPolicy may escalate a
+// specific call (e.g. a read of a credential file) but never lowers it.
+enum class ToolRisk { Safe, Network, Privacy, Mutating, Destructive, Execute };
+
 struct ToolResult {
     bool ok = true;
     QString output;
     QString error;
+    bool denied = false; // true when the user refused the call; error holds the reason
 };
 
 Q_DECLARE_METATYPE(ToolResult)
@@ -45,6 +51,10 @@ public:
     // True when the runner may execute this tool concurrently with other
     // calls. Only read-only, side-effect-free tools may return true.
     virtual bool isConcurrentSafe() const { return true; }
+
+    // Risk floor for this tool; defaults to Safe. See ToolPolicy for the
+    // per-call escalation rules and the approval gate in ToolRunner.
+    virtual ToolRisk riskLevel() const { return ToolRisk::Safe; }
 
     virtual void run(const QJsonObject &arguments,
                      std::function<void(const ToolResult &)> done) = 0;

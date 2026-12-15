@@ -2,6 +2,7 @@
 
 #include "ChatStore.h"
 #include "Tool.h"
+#include "ToolPolicy.h"
 
 #include <KXmlGuiWindow>
 
@@ -26,6 +27,7 @@ class QWidget;
 class TranscriptView;
 class ToolRunner;
 class OpenRouterClient;
+class ApprovalBar;
 
 class MainWindow : public KXmlGuiWindow {
     Q_OBJECT
@@ -48,6 +50,8 @@ private slots:
     void onToolCallsReady(const QString &assistantText, const QJsonArray &toolCalls);
     void onToolFinished(const QString &callId, const QString &name, const ToolResult &result);
     void onToolBatchFinished();
+    void onApprovalRequired(const ApprovalRequest &request);
+    void onApprovalDecided(ApprovalKind kind);
     void newChat();
     void onThreadSelected();
     void reloadThreadList();
@@ -122,4 +126,7 @@ private:
     QString m_turnModel;
     int m_toolRound = 0;
     bool m_toolCancelled = false;
+    ApprovalBar *m_approvalBar = nullptr;
+    ApprovalRequest m_pendingApproval;
+    bool m_pendingApprovalValid = false;
 };

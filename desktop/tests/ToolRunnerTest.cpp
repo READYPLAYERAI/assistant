@@ -159,6 +159,43 @@ private:
     bool m_safe;
 };
 
+class GateTool : public Tool
+{
+public:
+    GateTool(QString name, ToolResult result, ToolRisk risk, int timeoutMs = 5000)
+        : m_name(std::move(name)), m_result(std::move(result)), m_risk(risk), m_timeout(timeoutMs) {}
+
+    QString name() const override { return m_name; }
+    QString description() const override { return QStringLiteral("gated tool"); }
+    QJsonObject parameterSchema() const override
+    {
+        QJsonObject schema;
+        schema.insert(QStringLiteral("type"), QStringLiteral("object"));
+        schema.insert(QStringLiteral("properties"), QJsonObject());
+        return schema;
+    }
+    int timeoutMs() const override { return m_timeout; }
+    ToolRisk riskLevel() const override { return m_risk; }
+
+    void run(const QJsonObject &arguments, std::function<void(const ToolResult &)> done) override
+    {
+        Q_UNUSED(arguments);
+        ++runs;
+        done(m_result);
+    }
+
+    void cancel() override { ++cancelCalls; }
+
+    int runs = 0;
+    int cancelCalls = 0;
+
+private:
+    QString m_name;
+    ToolResult m_result;
+    ToolRisk m_risk;
+    int m_timeout;
+};
+
 namespace {
 
 QJsonObject makeRawToolCall(const QString &id, const QString &name, const QString &arguments)
@@ -207,11 +244,21 @@ private slots:
     void parallelBatchOverlaps();
     void nonConcurrentSafeBatchIsSequential();
     void parallelBatchEmitsBatchFinishedOnce();
+
+    void approvalGateBlocksUntilDecided();
+    void approvalAllowOnceDoesNotPersist();
+    void approvalAllowChatSkipsSecondPrompt();
+    void approvalDeniedYieldsDeniedResultAndContinues();
+    void approvalForcesSequentialBatch();
+    void approvalTimeoutStartsAfterDecision();
+    void cancelWhileAwaitingApprovalEmitsBatchFinishedOnce();
 };
 
 void ToolRunnerTest::initTestCase()
 {
     qRegisterMetaType<ToolResult>("ToolResult");
+    qRegisterMetaType<ApprovalRequest>("ApprovalRequest");
+    qRegisterMetaType<ApprovalKind>("ApprovalKind");
 }
 
 void ToolRunnerTest::definitionsShape()
@@ -536,6 +583,199 @@ void ToolRunnerTest::parallelBatchEmitsBatchFinishedOnce()
             unknownFailed = !resultAt(finishedSpy, i).ok;
     }
     QVERIFY(unknownFailed);
+}
+
+void ToolRunnerTest::approvalGateBlocksUntilDecided()
+{
+    ToolRunner runner;
+    GateTool *gate = new GateTool(QStringLiteral("gated"), ToolResult{true, QStringLiteral("ok"), {}},
+                                  ToolRisk::Privacy);
+    runner.addTool(std::unique_ptr<Tool>(gate));
+
+    QSignalSpy requestSpy(&runner, &ToolRunner::approvalRequired);
+    QSignalSpy startedSpy(&runner, &ToolRunner::toolStarted);
+    QSignalSpy finishedSpy(&runner, &ToolRunner::toolFinished);
+    QSignalSpy batchSpy(&runner, &ToolRunner::batchFinished);
+
+    runner.execute(QJsonArray{makeRawToolCall(QStringLiteral("c1"), QStringLiteral("gated"),
+                                              QStringLiteral("{}"))});
+
+    QTRY_COMPARE(requestSpy.count(), 1);
+    QVERIFY(runner.isAwaitingApproval());
+    QCOMPARE(startedSpy.count(), 0);
+    QCOMPARE(gate->runs, 0);
+
+    runner.resolveApproval(ApprovalKind::AllowOnce);
+
+    QTRY_COMPARE(finishedSpy.count(), 1);
+    QCOMPARE(startedSpy.count(), 1);
+    QCOMPARE(gate->runs, 1);
+    QVERIFY(resultAt(finishedSpy, 0).ok);
+    QCOMPARE(batchSpy.count(), 1);
+    QVERIFY(!runner.isAwaitingApproval());
+}
+
+void ToolRunnerTest::approvalAllowOnceDoesNotPersist()
+{
+    ToolRunner runner;
+    GateTool *gate = new GateTool(QStringLiteral("gated"), ToolResult{true, QStringLiteral("ok"), {}},
+                                  ToolRisk::Privacy);
+    runner.addTool(std::unique_ptr<Tool>(gate));
+
+    QSignalSpy requestSpy(&runner, &ToolRunner::approvalRequired);
+    QSignalSpy finishedSpy(&runner, &ToolRunner::toolFinished);
+
+    connect(&runner, &ToolRunner::approvalRequired, this,
+            [&runner, &requestSpy](const ApprovalRequest &) {
+                // Only the first prompt is auto-allowed here; the second must
+                // also arrive, so do nothing special.
+                Q_UNUSED(requestSpy);
+                runner.resolveApproval(ApprovalKind::AllowOnce);
+            });
+
+    runner.execute(QJsonArray{
+        makeRawToolCall(QStringLiteral("c1"), QStringLiteral("gated"), QStringLiteral("{}")),
+        makeRawToolCall(QStringLiteral("c2"), QStringLiteral("gated"), QStringLiteral("{}"))});
+
+    QTRY_COMPARE(finishedSpy.count(), 2);
+    QCOMPARE(requestSpy.count(), 2);
+    QCOMPARE(gate->runs, 2);
+}
+
+void ToolRunnerTest::approvalAllowChatSkipsSecondPrompt()
+{
+    ToolRunner runner;
+    runner.setThreadId(QStringLiteral("thread-1"));
+    GateTool *gate = new GateTool(QStringLiteral("gated"), ToolResult{true, QStringLiteral("ok"), {}},
+                                  ToolRisk::Privacy);
+    runner.addTool(std::unique_ptr<Tool>(gate));
+
+    QSignalSpy requestSpy(&runner, &ToolRunner::approvalRequired);
+    QSignalSpy finishedSpy(&runner, &ToolRunner::toolFinished);
+
+    connect(&runner, &ToolRunner::approvalRequired, this,
+            [&runner](const ApprovalRequest &) {
+                runner.resolveApproval(ApprovalKind::AllowChat);
+            });
+
+    runner.execute(QJsonArray{
+        makeRawToolCall(QStringLiteral("c1"), QStringLiteral("gated"), QStringLiteral("{}")),
+        makeRawToolCall(QStringLiteral("c2"), QStringLiteral("gated"), QStringLiteral("{}"))});
+
+    QTRY_COMPARE(finishedSpy.count(), 2);
+    QCOMPARE(requestSpy.count(), 1);
+    QCOMPARE(gate->runs, 2);
+}
+
+void ToolRunnerTest::approvalDeniedYieldsDeniedResultAndContinues()
+{
+    ToolRunner runner;
+    GateTool *gate = new GateTool(QStringLiteral("gated"), ToolResult{true, QStringLiteral("ok"), {}},
+                                  ToolRisk::Privacy);
+    runner.addTool(std::unique_ptr<Tool>(gate));
+    runner.addTool(std::make_unique<ImmediateTool>(
+        QStringLiteral("two"), ToolResult{true, QStringLiteral("second"), {}}));
+
+    QSignalSpy finishedSpy(&runner, &ToolRunner::toolFinished);
+
+    connect(&runner, &ToolRunner::approvalRequired, this,
+            [&runner](const ApprovalRequest &request) {
+                if (request.toolName == QStringLiteral("gated"))
+                    runner.resolveApproval(ApprovalKind::Deny);
+            });
+
+    runner.execute(QJsonArray{
+        makeRawToolCall(QStringLiteral("c1"), QStringLiteral("gated"), QStringLiteral("{}")),
+        makeRawToolCall(QStringLiteral("c2"), QStringLiteral("two"), QStringLiteral("{}"))});
+
+    QTRY_COMPARE(finishedSpy.count(), 2);
+    const ToolResult denied = resultAt(finishedSpy, 0);
+    QVERIFY(!denied.ok);
+    QVERIFY(denied.denied);
+    QCOMPARE(denied.error, QStringLiteral("Denied by user: gated was not run. Ask the user before retrying."));
+    QVERIFY(resultAt(finishedSpy, 1).ok);
+    QCOMPARE(gate->runs, 0);
+}
+
+void ToolRunnerTest::approvalForcesSequentialBatch()
+{
+    ToolRunner runner;
+    GateTool *gate = new GateTool(QStringLiteral("gated"), ToolResult{true, QStringLiteral("ok"), {}},
+                                  ToolRisk::Privacy);
+    runner.addTool(std::unique_ptr<Tool>(gate));
+
+    QSignalSpy startedSpy(&runner, &ToolRunner::toolStarted);
+    QSignalSpy finishedSpy(&runner, &ToolRunner::toolFinished);
+    QSignalSpy batchSpy(&runner, &ToolRunner::batchFinished);
+
+    connect(&runner, &ToolRunner::approvalRequired, this,
+            [&](const ApprovalRequest &) {
+                // Gated batches run sequentially: each prompt arrives only after
+                // the previous tool has finished, so nothing is in flight and the
+                // started/finished counts are always equal here.
+                QCOMPARE(startedSpy.count(), finishedSpy.count());
+                QVERIFY(startedSpy.count() <= 1);
+                runner.resolveApproval(ApprovalKind::AllowOnce);
+            });
+
+    runner.execute(QJsonArray{
+        makeRawToolCall(QStringLiteral("c1"), QStringLiteral("gated"), QStringLiteral("{}")),
+        makeRawToolCall(QStringLiteral("c2"), QStringLiteral("gated"), QStringLiteral("{}"))});
+
+    QTRY_COMPARE(finishedSpy.count(), 2);
+    QCOMPARE(batchSpy.count(), 1);
+    QCOMPARE(gate->runs, 2);
+}
+
+void ToolRunnerTest::approvalTimeoutStartsAfterDecision()
+{
+    ToolRunner runner;
+    GateTool *gate = new GateTool(QStringLiteral("gated"), ToolResult{true, QStringLiteral("ok"), {}},
+                                  ToolRisk::Privacy, 300);
+    runner.addTool(std::unique_ptr<Tool>(gate));
+
+    QSignalSpy requestSpy(&runner, &ToolRunner::approvalRequired);
+    QSignalSpy finishedSpy(&runner, &ToolRunner::toolFinished);
+
+    runner.execute(QJsonArray{makeRawToolCall(QStringLiteral("c1"), QStringLiteral("gated"),
+                                              QStringLiteral("{}"))});
+    QTRY_COMPARE(requestSpy.count(), 1);
+
+    QTest::qWait(600); // longer than the tool timeout
+    QCOMPARE(finishedSpy.count(), 0);
+
+    runner.resolveApproval(ApprovalKind::AllowOnce);
+    QTRY_COMPARE(finishedSpy.count(), 1);
+    QVERIFY(resultAt(finishedSpy, 0).ok);
+    QVERIFY(!resultAt(finishedSpy, 0).error.contains(QStringLiteral("timed out")));
+}
+
+void ToolRunnerTest::cancelWhileAwaitingApprovalEmitsBatchFinishedOnce()
+{
+    ToolRunner runner;
+    GateTool *gate = new GateTool(QStringLiteral("gated"), ToolResult{true, QStringLiteral("ok"), {}},
+                                  ToolRisk::Privacy);
+    runner.addTool(std::unique_ptr<Tool>(gate));
+
+    QSignalSpy requestSpy(&runner, &ToolRunner::approvalRequired);
+    QSignalSpy finishedSpy(&runner, &ToolRunner::toolFinished);
+    QSignalSpy batchSpy(&runner, &ToolRunner::batchFinished);
+
+    runner.execute(QJsonArray{makeRawToolCall(QStringLiteral("c1"), QStringLiteral("gated"),
+                                              QStringLiteral("{}"))});
+    QTRY_COMPARE(requestSpy.count(), 1);
+    QVERIFY(runner.isRunning());
+
+    runner.cancel();
+    QCOMPARE(batchSpy.count(), 1);
+    QCOMPARE(finishedSpy.count(), 0);
+    QVERIFY(!runner.isAwaitingApproval());
+
+    runner.resolveApproval(ApprovalKind::AllowOnce);
+    QTest::qWait(100);
+    QCOMPARE(finishedSpy.count(), 0);
+    QCOMPARE(gate->runs, 0);
+    QCOMPARE(batchSpy.count(), 1);
 }
 
 QTEST_GUILESS_MAIN(ToolRunnerTest)

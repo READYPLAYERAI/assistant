@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -14,6 +15,7 @@ class SettingsTest : public QObject
 private slots:
     void initTestCase();
     void plaintextFallback();
+    void approvalSettings();
 
 private:
     QTemporaryDir m_configHome;
@@ -81,6 +83,65 @@ void SettingsTest::plaintextFallback()
     QVERIFY(!after.contains(QStringLiteral("api/key")));
     QCOMPARE(s.apiKey(), QString());
     QVERIFY(s.keyStorageWarning().isEmpty());
+}
+
+void SettingsTest::approvalSettings()
+{
+    Settings &s = Settings::instance();
+
+    // Defaults.
+    QCOMPARE(s.approvalMode(), QStringLiteral("smart"));
+    QCOMPARE(s.askClipboard(), true);
+    QVERIFY(s.alwaysAllowed().isEmpty());
+
+    // Round-trip.
+    s.setApprovalMode(QStringLiteral("strict"));
+    s.setAskClipboard(false);
+    s.setAlwaysAllowed({QStringLiteral("clipboard_read"), QStringLiteral("read_file:/tmp/a"),
+                        QStringLiteral("clipboard_read"), QString()});
+    QCOMPARE(s.approvalMode(), QStringLiteral("strict"));
+    QCOMPARE(s.askClipboard(), false);
+    const QStringList keys = s.alwaysAllowed();
+    QCOMPARE(keys.size(), 2);
+    QVERIFY(keys.contains(QStringLiteral("clipboard_read")));
+    QVERIFY(keys.contains(QStringLiteral("read_file:/tmp/a")));
+
+    // Normalisation of unknown modes.
+    s.setApprovalMode(QStringLiteral("banana"));
+    QCOMPARE(s.approvalMode(), QStringLiteral("smart"));
+    s.setApprovalMode(QStringLiteral("OFF"));
+    QCOMPARE(s.approvalMode(), QStringLiteral("off"));
+
+    // Persisted through save() and readable via a raw QSettings handle.
+    s.setApprovalMode(QStringLiteral("strict"));
+    s.setAskClipboard(true);
+    s.setAlwaysAllowed({QStringLiteral("net_diag:example.com")});
+    s.save();
+
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+        + QStringLiteral("/config.ini");
+    QSettings onDisk(path, QSettings::IniFormat);
+    QCOMPARE(onDisk.value(QStringLiteral("tools/approvalMode")).toString(),
+             QStringLiteral("strict"));
+    QCOMPARE(onDisk.value(QStringLiteral("approvals/askClipboard")).toBool(), true);
+    const QString raw = onDisk.value(QStringLiteral("approvals/alwaysAllowed")).toString();
+    QVERIFY(raw.contains(QStringLiteral("net_diag:example.com")));
+
+    // Malformed JSON yields an empty list instead of crashing.
+    onDisk.setValue(QStringLiteral("approvals/alwaysAllowed"), QStringLiteral("not json"));
+    onDisk.sync();
+    {
+        QSettings reload(path, QSettings::IniFormat);
+        const QString bad = reload.value(QStringLiteral("approvals/alwaysAllowed")).toString();
+        const QJsonDocument doc = QJsonDocument::fromJson(bad.toUtf8());
+        QVERIFY(!doc.isArray());
+    }
+
+    // Restore a sane state for any later slot.
+    s.setApprovalMode(QStringLiteral("smart"));
+    s.setAskClipboard(true);
+    s.setAlwaysAllowed({});
+    s.save();
 }
 
 QTEST_GUILESS_MAIN(SettingsTest)

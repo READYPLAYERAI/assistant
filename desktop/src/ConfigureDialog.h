@@ -1,11 +1,13 @@
 #pragma once
 
 #include <QDialog>
+#include <QStringList>
 
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QPushButton;
 class QSpinBox;
 class BrowserEngine;
@@ -16,7 +18,9 @@ class ConfigureDialog : public QDialog {
     Q_OBJECT
 public:
     ConfigureDialog(QWidget *parent, const QString &apiKey, const QString &model,
-                    bool rememberKey, BrowserEngine *engine, SearchProvider *provider);
+                    bool rememberKey, BrowserEngine *engine, SearchProvider *provider,
+                    const QString &approvalMode, bool askClipboard,
+                    const QStringList &alwaysAllowed);
 
     QString apiKey() const;
     QString model() const;
@@ -24,6 +28,9 @@ public:
 
     bool searchEnabled() const;
     bool fsToolsEnabled() const;
+    QString approvalMode() const;
+    bool askClipboard() const;
+    QStringList alwaysAllowed() const;
     QString searchProvider() const;
     int searchNumResults() const;
     bool searchFetchContent() const;
@@ -42,6 +49,10 @@ private:
 
     QCheckBox *m_searchEnabledCheck = nullptr;
     QCheckBox *m_fsEnabledCheck = nullptr;
+    QComboBox *m_approvalModeCombo = nullptr;
+    QCheckBox *m_askClipboardCheck = nullptr;
+    QListWidget *m_grantsList = nullptr;
+    QPushButton *m_revokeGrantButton = nullptr;
     QComboBox *m_providerCombo = nullptr;
     QSpinBox *m_resultsSpin = nullptr;
     QCheckBox *m_fetchContentCheck = nullptr;

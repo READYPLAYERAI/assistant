@@ -15,6 +15,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
@@ -22,7 +23,9 @@
 
 ConfigureDialog::ConfigureDialog(QWidget *parent, const QString &apiKey,
                                  const QString &model, bool rememberKey,
-                                 BrowserEngine *engine, SearchProvider *provider)
+                                 BrowserEngine *engine, SearchProvider *provider,
+                                 const QString &approvalMode, bool askClipboard,
+                                 const QStringList &alwaysAllowed)
     : QDialog(parent)
     , m_engine(engine)
     , m_provider(provider)
@@ -126,6 +129,65 @@ ConfigureDialog::ConfigureDialog(QWidget *parent, const QString &apiKey,
 
     layout->addWidget(fsBox);
 
+    auto *approvalBox = new QGroupBox(tr("Approvals"), this);
+    auto *approvalLayout = new QVBoxLayout(approvalBox);
+
+    m_approvalModeCombo = new QComboBox(approvalBox);
+    m_approvalModeCombo->addItem(tr("Ask only for risky actions"), QStringLiteral("smart"));
+    m_approvalModeCombo->addItem(tr("Ask before every tool call"), QStringLiteral("strict"));
+    m_approvalModeCombo->addItem(tr("Never ask (not recommended)"), QStringLiteral("off"));
+    {
+        const int index = m_approvalModeCombo->findData(approvalMode);
+        m_approvalModeCombo->setCurrentIndex(index >= 0 ? index : 0);
+    }
+    auto *modeRow = new QFormLayout;
+    modeRow->addRow(tr("Ask before tools:"), m_approvalModeCombo);
+    approvalLayout->addLayout(modeRow);
+
+    m_askClipboardCheck = new QCheckBox(tr("Ask before reading the clipboard"), approvalBox);
+    m_askClipboardCheck->setChecked(askClipboard);
+    approvalLayout->addWidget(m_askClipboardCheck);
+
+    auto *grantsLabel = new QLabel(tr("Always-allowed tools:"), approvalBox);
+    approvalLayout->addWidget(grantsLabel);
+
+    m_grantsList = new QListWidget(approvalBox);
+    m_grantsList->setSelectionMode(QAbstractItemView::SingleSelection);
+    for (const QString &key : alwaysAllowed)
+        m_grantsList->addItem(key);
+    approvalLayout->addWidget(m_grantsList);
+
+    m_revokeGrantButton = new QPushButton(tr("Revoke selected"), approvalBox);
+    m_revokeGrantButton->setEnabled(false);
+    approvalLayout->addWidget(m_revokeGrantButton);
+
+    auto *approvalHint = new QLabel(
+        tr("Smart mode asks before clipboard reads, sensitive files (SSH keys, wallets, browser "
+           "profiles) and network probes. Strict mode asks before every tool call. Grants last "
+           "for one call, one turn, or one chat; \"Always allow\" is saved and can be revoked "
+           "here."),
+        approvalBox);
+    approvalHint->setWordWrap(true);
+    approvalLayout->addWidget(approvalHint);
+
+    const auto updateGrants = [grantsLabel, this]() {
+        const bool empty = m_grantsList->count() == 0;
+        grantsLabel->setVisible(!empty);
+        m_grantsList->setVisible(!empty);
+        m_revokeGrantButton->setVisible(!empty);
+    };
+    updateGrants();
+    connect(m_grantsList, &QListWidget::itemSelectionChanged, this, [this]() {
+        m_revokeGrantButton->setEnabled(m_grantsList->currentItem() != nullptr);
+    });
+    connect(m_revokeGrantButton, &QPushButton::clicked, this, [this, updateGrants]() {
+        delete m_grantsList->takeItem(m_grantsList->currentRow());
+        m_revokeGrantButton->setEnabled(false);
+        updateGrants();
+    });
+
+    layout->addWidget(approvalBox);
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -190,6 +252,28 @@ bool ConfigureDialog::searchFetchContent() const
 bool ConfigureDialog::fsToolsEnabled() const
 {
     return m_fsEnabledCheck && m_fsEnabledCheck->isChecked();
+}
+
+QString ConfigureDialog::approvalMode() const
+{
+    return m_approvalModeCombo
+        ? m_approvalModeCombo->currentData().toString()
+        : QStringLiteral("smart");
+}
+
+bool ConfigureDialog::askClipboard() const
+{
+    return m_askClipboardCheck && m_askClipboardCheck->isChecked();
+}
+
+QStringList ConfigureDialog::alwaysAllowed() const
+{
+    QStringList keys;
+    if (!m_grantsList)
+        return keys;
+    for (int i = 0; i < m_grantsList->count(); ++i)
+        keys.append(m_grantsList->item(i)->text());
+    return keys;
 }
 
 void ConfigureDialog::updateSessionStatus()

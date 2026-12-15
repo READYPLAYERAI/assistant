@@ -134,6 +134,37 @@ The same operations are available from the terminal:
 
 `--probe-codec uuid` takes no text argument, and `--probe-port` and `--probe-diff` take two arguments. Exit code `0` means success and `1` means failure.
 
+## Approvals
+
+Risky tool calls are gated by an approval bar that appears between the transcript and the input
+row. The model does not see a decision until you make it; the call's own timeout only starts once
+it is approved.
+
+Three modes are available under `Settings → Configure assistant…` → *Approvals*:
+
+- **Ask only for risky actions** (default) — prompts before `clipboard_read` when *Ask before
+  reading the clipboard* is enabled, before filesystem reads of credential or private profile
+  paths (`~/.ssh`, `~/.gnupg`, `~/.aws`, keyrings, browser profiles, `.kdbx`, `.pem` and similar),
+  and before `net_diag` probes of hosts you have not yet allowed. Write, delete and execute tools
+  (none are shipped yet) are always gated.
+- **Ask before every tool call** — everything except the calculator, converters, time, weather,
+  text codec, regex, diff, dictionary, search tools and read-only `sys_info` sections.
+- **Never ask (not recommended)** — no prompts at all.
+
+Four scopes are offered for an approval: **Allow once**, **Allow this turn**, **Allow this chat**
+and **Always allow**. Turn and chat grants live in memory only; chat grants are keyed to the
+active thread. *Always allow* is hidden for mutating or destructive tools and is stored in
+`~/.config/assistant/assistant/config.ini` under `approvals/alwaysAllowed`; revoke saved grants
+from the same Approvals panel.
+
+While a prompt is open, `Enter` allows the call once and `Esc` denies it. Denying does not abort
+the turn: the model receives `Denied by user: <tool> was not run. Ask the user before retrying.`
+and may continue with other calls. Denied calls are recorded in the transcript as
+`⚠ <action> → denied by you`. Pressing Stop (or closing the window) while a prompt is open
+cancels the batch without running the pending tool.
+
+The `--probe-*` command-line options call tools directly and never prompt.
+
 ## Chats
 
 The left sidebar lists chats with the newest activity first, as two-line rows: the thread title and the relative last-activity time on the first line, and a dim preview of the last message on the second. `New chat` (`Ctrl+N`, or `File → New chat`) starts an empty thread, and switching chats loads that thread's stored history and its model.

@@ -23,6 +23,12 @@ set(ASSISTANT_SOURCES
     src/SearchProvider.h
     src/SearchProvider.cpp
     src/Tool.h
+    src/ToolPresentation.h
+    src/ToolPresentation.cpp
+    src/ToolPolicy.h
+    src/ToolPolicy.cpp
+    src/ApprovalBar.h
+    src/ApprovalBar.cpp
     src/ToolRunner.h
     src/ToolRunner.cpp
     src/WebSearchTool.h
@@ -167,6 +173,8 @@ qt_add_executable(assistant_tools_test
     src/SearchProvider.cpp
     src/WebSearchTool.cpp
     src/FetchPageTool.cpp
+    src/ToolPresentation.cpp
+    src/ToolPolicy.cpp
     src/Settings.cpp
     src/SecretStore.cpp
 )
@@ -229,6 +237,42 @@ target_link_libraries(assistant_regex_test PRIVATE Qt6::Core Qt6::Test)
 
 add_test(NAME regex COMMAND assistant_regex_test)
 
+qt_add_executable(assistant_toolpresentation_test
+    tests/ToolPresentationTest.cpp
+    src/ToolPresentation.cpp
+)
+
+target_include_directories(assistant_toolpresentation_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_toolpresentation_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME toolpresentation COMMAND assistant_toolpresentation_test)
+
+qt_add_executable(assistant_policy_test
+    tests/ToolPolicyTest.cpp
+    src/ToolPolicy.cpp
+    src/ToolPresentation.cpp
+)
+
+target_include_directories(assistant_policy_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_policy_test PRIVATE Qt6::Core Qt6::Test)
+
+add_test(NAME policy COMMAND assistant_policy_test)
+
+qt_add_executable(assistant_approvalbar_test
+    tests/ApprovalBarTest.cpp
+    src/ApprovalBar.cpp
+    src/ToolPolicy.cpp
+    src/ToolPresentation.cpp
+)
+
+target_include_directories(assistant_approvalbar_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(assistant_approvalbar_test PRIVATE
+    Qt6::Widgets Qt6::Test
+    KF6::ColorScheme KF6::ConfigCore)
+
+add_test(NAME approvalbar COMMAND assistant_approvalbar_test)
+set_tests_properties(approvalbar PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(assistant_textcodec_test
     tests/TextCodecToolTest.cpp
     src/TextCodecTool.cpp
@@ -286,6 +330,7 @@ set_tests_properties(clipboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen
 qt_add_executable(assistant_transcript_test
     tests/TranscriptStreamTest.cpp
     src/TranscriptView.cpp
+    src/ToolPresentation.cpp
     src/TimeFormat.cpp
     src/MarkdownDocument.cpp
     src/MarkdownEmitter.cpp
@@ -318,3 +363,4 @@ target_include_directories(assistant_dictionary_test PRIVATE ${CMAKE_CURRENT_SOU
 target_link_libraries(assistant_dictionary_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 
 add_test(NAME dictionary COMMAND assistant_dictionary_test)
+

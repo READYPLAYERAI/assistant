@@ -34,11 +34,12 @@ private:
     void insertStatusSuffix(QTextCursor &cursor, const MessageRecord &message,
                             const QTextCharFormat &dimFormat);
     void renderDimLine(const QDateTime &localTime, const QString &nick, const QString &body);
+    void renderDimLine(const QDateTime &localTime, const QString &nick, const QString &body,
+                       const QColor &color);
     void renderPendingToolLines(const MessageRecord &message, const QJsonArray &calls);
     void renderToolResult(const MessageRecord &message);
     void rememberToolCalls(const QString &toolCallsJson);
     static QJsonArray parseToolCalls(const QString &json);
-    static QString toolActionLabel(const QJsonObject &call);
     void scheduleStreamingFlush();
     void flushStreaming();
     int findSafeBoundary(const QString &source);

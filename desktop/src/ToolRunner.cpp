@@ -6,21 +6,35 @@
 
 #include <utility>
 
+namespace {
+
+QString unknownToolError(const QString &name)
+{
+    return QStringLiteral("Unknown tool: ") + name;
+}
+
+QString invalidArgumentsError(const QString &name, const QString &error)
+{
+    return QStringLiteral("Invalid arguments for %1 (%2)").arg(name, error);
+}
+
+} // namespace
+
 ToolRunner::ToolRunner(QObject *parent)
     : QObject(parent)
     , m_timeout(new QTimer(this))
 {
     m_timeout->setSingleShot(true);
     connect(m_timeout, &QTimer::timeout, this, [this]() {
-        if (m_nextIndex <= 0 || m_nextIndex > m_calls.size())
+        if (m_currentIndex < 0 || m_currentIndex >= m_calls.size())
             return;
-        const QJsonObject call = m_calls.at(m_nextIndex - 1);
-        const QString name = call.value(QStringLiteral("function")).toObject()
-                                 .value(QStringLiteral("name")).toString();
-        Tool *tool = findTool(name);
+        const Call &call = m_calls.at(m_currentIndex);
+        Tool *tool = findTool(call.name);
         const int seconds = tool ? tool->timeoutMs() / 1000 : 0;
         finishCurrent(ToolResult{false, {},
-                                 QStringLiteral("%1 timed out after %2s").arg(name).arg(seconds)});
+                                 QStringLiteral("%1 timed out after %2s")
+                                     .arg(call.name)
+                                     .arg(seconds)});
     });
 }
 
@@ -67,21 +81,51 @@ void ToolRunner::execute(const QJsonArray &toolCalls)
     m_calls.clear();
     m_nextIndex = 0;
     m_currentFinished = true;
+    m_awaitingApproval = false;
+    m_currentIndex = -1;
+    m_pendingRequest = ApprovalRequest();
 
     for (const QJsonValue &value : toolCalls) {
-        if (value.isObject())
-            m_calls.append(value.toObject());
+        if (!value.isObject())
+            continue;
+        const QJsonObject raw = value.toObject();
+        const QJsonObject function = raw.value(QStringLiteral("function")).toObject();
+        Call call;
+        call.raw = raw;
+        call.callId = raw.value(QStringLiteral("id")).toString();
+        call.name = function.value(QStringLiteral("name")).toString();
+        call.argumentsRaw = function.value(QStringLiteral("arguments")).toString();
+        m_calls.append(call);
+    }
+
+    for (int i = 0; i < m_calls.size(); ++i) {
+        Call &call = m_calls[i];
+        Tool *tool = findTool(call.name);
+        if (!tool)
+            continue; // unknown tool: sequential path reports it
+        parseCallArguments(call);
+        if (!call.argumentsValid)
+            continue; // runNext/startParallelCall report the parse error
+        call.approval = ToolPolicy::evaluate(
+            call.name, tool->riskLevel(), call.arguments, call.callId, m_approvalMode,
+            m_approvals, m_askClipboard, m_calls.size() - 1 - i);
+    }
+
+    bool anyApproval = false;
+    for (const Call &call : std::as_const(m_calls)) {
+        if (call.approval) {
+            anyApproval = true;
+            break;
+        }
     }
 
     m_running = true;
 
     // Unknown tools and tools that declare themselves non-concurrent-safe force
     // the whole batch onto the sequential path.
-    bool parallel = !m_calls.isEmpty();
-    for (const QJsonObject &call : std::as_const(m_calls)) {
-        const QString name = call.value(QStringLiteral("function")).toObject()
-                                 .value(QStringLiteral("name")).toString();
-        Tool *tool = findTool(name);
+    bool parallel = !m_calls.isEmpty() && !anyApproval;
+    for (const Call &call : std::as_const(m_calls)) {
+        Tool *tool = findTool(call.name);
         if (!tool || !tool->isConcurrentSafe()) {
             parallel = false;
             break;
@@ -90,15 +134,9 @@ void ToolRunner::execute(const QJsonArray &toolCalls)
 
     if (parallel) {
         m_parallel.clear();
-        m_parallel.reserve(m_calls.size());
-        for (const QJsonObject &call : std::as_const(m_calls)) {
-            ParallelCall state;
-            state.call = call;
-            state.callId = call.value(QStringLiteral("id")).toString();
-            state.name = call.value(QStringLiteral("function")).toObject()
-                             .value(QStringLiteral("name")).toString();
-            m_parallel.append(state);
-        }
+        m_parallel.resize(m_calls.size());
+        for (int i = 0; i < m_parallel.size(); ++i)
+            m_parallel[i] = i;
         QTimer::singleShot(0, this, &ToolRunner::startNextParallel);
     } else {
         executeSequential();
@@ -121,15 +159,27 @@ void ToolRunner::cancel()
     if (!m_running)
         return;
 
+    if (m_awaitingApproval) {
+        m_awaitingApproval = false;
+        m_currentFinished = true;
+        if (m_timeout)
+            m_timeout->stop();
+        m_running = false;
+        m_calls.clear();
+        emit batchFinished();
+        return;
+    }
+
     if (!m_parallel.isEmpty()) {
-        for (ParallelCall &state : m_parallel) {
-            state.finished = true;
-            if (state.timer) {
-                state.timer->stop();
-                state.timer->deleteLater();
-                state.timer = nullptr;
+        for (int index : std::as_const(m_parallel)) {
+            Call &call = m_calls[index];
+            call.finished = true;
+            if (call.timer) {
+                call.timer->stop();
+                call.timer->deleteLater();
+                call.timer = nullptr;
             }
-            Tool *tool = findTool(state.name);
+            Tool *tool = findTool(call.name);
             if (tool)
                 tool->cancel();
         }
@@ -166,33 +216,33 @@ void ToolRunner::runNext()
         return;
     }
 
-    const QJsonObject call = m_calls.at(m_nextIndex++);
-    const QJsonObject function = call.value(QStringLiteral("function")).toObject();
-    const QString name = function.value(QStringLiteral("name")).toString();
-
-    // A new call is now in flight; finishCurrent must be able to report it even
-    // when it fails before the tool is actually started.
+    const int index = m_nextIndex++;
+    Call &call = m_calls[index];
+    m_currentIndex = index;
     m_currentFinished = false;
 
-    Tool *tool = findTool(name);
+    Tool *tool = findTool(call.name);
     if (!tool) {
-        finishCurrent(ToolResult{false, {}, QStringLiteral("Unknown tool: ") + name});
+        finishCurrent(ToolResult{false, {}, unknownToolError(call.name)});
         return;
     }
 
-    QString error;
-    const QJsonObject arguments =
-        parseArguments(function.value(QStringLiteral("arguments")).toString(), &error);
-    if (!error.isEmpty()) {
-        finishCurrent(ToolResult{false, {},
-                                 QStringLiteral("Invalid arguments for %1 (%2)").arg(name, error)});
+    parseCallArguments(call);
+    if (!call.argumentsValid) {
+        finishCurrent(ToolResult{false, {}, invalidArgumentsError(call.name, call.argumentsError)});
         return;
     }
 
-    const QString callId = call.value(QStringLiteral("id")).toString();
-    emit toolStarted(callId, name, arguments);
+    if (call.approval && !m_approvals.isGranted(call.approval->grantKey)) {
+        m_pendingRequest = *call.approval;
+        m_awaitingApproval = true;
+        emit approvalRequired(m_pendingRequest);
+        return; // no toolStarted, no timeout
+    }
+
+    emit toolStarted(call.callId, call.name, call.arguments);
     m_timeout->start(tool->timeoutMs());
-    tool->run(arguments, [this](const ToolResult &result) { finishCurrent(result); });
+    tool->run(call.arguments, [this](const ToolResult &result) { finishCurrent(result); });
 }
 
 void ToolRunner::finishCurrent(const ToolResult &result)
@@ -203,11 +253,10 @@ void ToolRunner::finishCurrent(const ToolResult &result)
     m_currentFinished = true;
     m_timeout->stop();
 
-    const QJsonObject call = m_calls.at(m_nextIndex - 1);
-    const QString callId = call.value(QStringLiteral("id")).toString();
-    const QString name = call.value(QStringLiteral("function")).toObject()
-                             .value(QStringLiteral("name")).toString();
-    emit toolFinished(callId, name, result);
+    if (m_currentIndex < 0 || m_currentIndex >= m_calls.size())
+        return;
+    const Call &call = m_calls.at(m_currentIndex);
+    emit toolFinished(call.callId, call.name, result);
 
     runNext();
 }
@@ -226,7 +275,7 @@ void ToolRunner::startNextParallel()
         return;
 
     while (m_parallelActive < kMaxParallel && m_parallelNext < m_parallel.size()) {
-        const int index = m_parallelNext++;
+        const int index = m_parallel.at(m_parallelNext++);
         ++m_parallelActive;
         startParallelCall(index);
     }
@@ -240,38 +289,30 @@ void ToolRunner::startNextParallel()
 
 void ToolRunner::startParallelCall(int index)
 {
-    const QJsonObject call = m_parallel.at(index).call;
-    const QString callId = m_parallel.at(index).callId;
-    const QString name = m_parallel.at(index).name;
+    Call &call = m_calls[index];
 
-    Tool *tool = findTool(name);
+    Tool *tool = findTool(call.name);
     if (!tool) {
-        finishParallelCall(index, ToolResult{false, {}, QStringLiteral("Unknown tool: ") + name});
+        finishParallelCall(index, ToolResult{false, {}, unknownToolError(call.name)});
         return;
     }
 
-    QString error;
-    const QJsonObject arguments =
-        parseArguments(call.value(QStringLiteral("function")).toObject()
-                           .value(QStringLiteral("arguments"))
-                           .toString(),
-                       &error);
-    if (!error.isEmpty()) {
-        finishParallelCall(
-            index,
-            ToolResult{false, {},
-                       QStringLiteral("Invalid arguments for %1 (%2)").arg(name, error)});
+    parseCallArguments(call);
+    if (!call.argumentsValid) {
+        finishParallelCall(index,
+                           ToolResult{false, {},
+                                      invalidArgumentsError(call.name, call.argumentsError)});
         return;
     }
 
-    emit toolStarted(callId, name, arguments);
+    emit toolStarted(call.callId, call.name, call.arguments);
 
     QTimer *timer = new QTimer(this);
     timer->setSingleShot(true);
-    connect(timer, &QTimer::timeout, this, [this, index, tool, name]() {
-        if (index < 0 || index >= m_parallel.size())
+    connect(timer, &QTimer::timeout, this, [this, index, tool, name = call.name]() {
+        if (index < 0 || index >= m_calls.size())
             return;
-        m_parallel[index].finished = true;
+        m_calls[index].finished = true;
         tool->cancel();
         completeParallelCall(index,
                              ToolResult{false, {},
@@ -279,42 +320,53 @@ void ToolRunner::startParallelCall(int index)
                                             + QString::number(tool->timeoutMs() / 1000)
                                             + QStringLiteral("s")});
     });
-    m_parallel[index].timer = timer;
+    call.timer = timer;
     timer->start(tool->timeoutMs());
 
-    tool->run(arguments, [this, index](const ToolResult &result) {
+    tool->run(call.arguments, [this, index](const ToolResult &result) {
         finishParallelCall(index, result);
     });
 }
 
 void ToolRunner::finishParallelCall(int index, const ToolResult &result)
 {
-    if (index < 0 || index >= m_parallel.size())
+    if (index < 0 || index >= m_calls.size())
         return;
-    if (m_parallel[index].finished)
+    if (m_calls[index].finished)
         return;
     completeParallelCall(index, result);
 }
 
 void ToolRunner::completeParallelCall(int index, const ToolResult &result)
 {
-    m_parallel[index].finished = true;
-    if (m_parallel[index].timer) {
-        m_parallel[index].timer->stop();
-        m_parallel[index].timer->deleteLater();
-        m_parallel[index].timer = nullptr;
+    Call &call = m_calls[index];
+    call.finished = true;
+    if (call.timer) {
+        call.timer->stop();
+        call.timer->deleteLater();
+        call.timer = nullptr;
     }
 
     if (m_parallelActive > 0)
         --m_parallelActive;
 
-    emit toolFinished(m_parallel[index].callId, m_parallel[index].name, result);
+    emit toolFinished(call.callId, call.name, result);
 
     startNextParallel();
 }
 
 void ToolRunner::resetParallel()
 {
+    for (int index : std::as_const(m_parallel)) {
+        if (index < 0 || index >= m_calls.size())
+            continue;
+        Call &call = m_calls[index];
+        if (call.timer) {
+            call.timer->stop();
+            call.timer->deleteLater();
+            call.timer = nullptr;
+        }
+    }
     m_parallel.clear();
     m_parallelNext = 0;
     m_parallelActive = 0;
@@ -327,6 +379,90 @@ Tool *ToolRunner::findTool(const QString &name) const
             return tool.get();
     }
     return nullptr;
+}
+
+void ToolRunner::parseCallArguments(Call &call) const
+{
+    QString error;
+    call.arguments = parseArguments(call.argumentsRaw, &error);
+    call.argumentsValid = error.isEmpty();
+    call.argumentsError = error;
+}
+
+void ToolRunner::resolveApproval(ApprovalKind kind)
+{
+    if (!m_running || !m_awaitingApproval)
+        return;
+
+    m_awaitingApproval = false;
+    if (m_currentIndex < 0 || m_currentIndex >= m_calls.size())
+        return;
+
+    Call &call = m_calls[m_currentIndex];
+    const ApprovalRequest request = m_pendingRequest;
+    Tool *tool = findTool(call.name);
+
+    emit approvalResolved(request, kind);
+
+    if (kind == ApprovalKind::Deny) {
+        m_currentFinished = true;
+        if (m_timeout)
+            m_timeout->stop();
+        emit toolStarted(call.callId, call.name, call.arguments);
+        emit toolFinished(call.callId, call.name,
+                          ToolResult{false, {},
+                                     QStringLiteral("Denied by user: ") + call.name
+                                         + QStringLiteral(" was not run. Ask the user before retrying."),
+                                     true});
+        runNext();
+        return;
+    }
+
+    m_approvals.grant(request.grantKey, kind);
+
+    if (!tool) {
+        finishCurrent(ToolResult{false, {}, unknownToolError(call.name)});
+        return;
+    }
+
+    emit toolStarted(call.callId, call.name, call.arguments);
+    m_timeout->start(tool->timeoutMs());
+    tool->run(call.arguments, [this](const ToolResult &result) { finishCurrent(result); });
+}
+
+void ToolRunner::setApprovalMode(ApprovalMode mode)
+{
+    m_approvalMode = mode;
+}
+
+ApprovalMode ToolRunner::approvalMode() const
+{
+    return m_approvalMode;
+}
+
+void ToolRunner::setAskClipboard(bool ask)
+{
+    m_askClipboard = ask;
+}
+
+void ToolRunner::setThreadId(const QString &threadId)
+{
+    m_approvals.setThreadId(threadId);
+}
+
+ApprovalStore &ToolRunner::approvals()
+{
+    return m_approvals;
+}
+
+const ApprovalStore &ToolRunner::approvals() const
+{
+    return m_approvals;
+}
+
+bool ToolRunner::isAwaitingApproval() const
+{
+    return m_awaitingApproval;
 }
 
 QJsonObject ToolRunner::parseArguments(const QString &raw, QString *error)

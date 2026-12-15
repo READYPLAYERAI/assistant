@@ -2,6 +2,7 @@
 
 #include <QSettings>
 #include <QString>
+#include <QStringList>
 
 class Settings {
 public:
@@ -26,6 +27,18 @@ public:
 
     bool fsToolsEnabled() const;
     void setFsToolsEnabled(bool enabled);
+
+    // Approval gate. Values: "smart" (default) | "strict" | "off".
+    QString approvalMode() const;
+    void setApprovalMode(const QString &mode);
+
+    // Ask before the model reads the clipboard; default true.
+    bool askClipboard() const;
+    void setAskClipboard(bool ask);
+
+    // Persisted always-grants (grant keys from ToolPolicy).
+    QStringList alwaysAllowed() const;
+    void setAlwaysAllowed(const QStringList &keys);
 
     QString searchProvider() const;
     void setSearchProvider(const QString &provider);

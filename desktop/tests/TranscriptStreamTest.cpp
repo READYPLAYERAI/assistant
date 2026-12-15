@@ -3,6 +3,9 @@
 #include <QtTest>
 
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
@@ -62,6 +65,7 @@ private Q_SLOTS:
     void streamingCaret();
     void streamingPerformanceBudget();
     void findSafeBoundaryRules();
+    void toolDeniedLine();
 };
 
 void TranscriptStreamTest::streamingMatchesOneShot()
@@ -221,6 +225,45 @@ void TranscriptStreamTest::findSafeBoundaryRules()
     QVERIFY(plain.contains(QStringLiteral("para")));
     QVERIFY(plain.contains(QStringLiteral("more text")));
     QVERIFY(documentHasRule(view.document()));
+}
+
+void TranscriptStreamTest::toolDeniedLine()
+{
+    const QJsonObject function{
+        {QStringLiteral("name"), QStringLiteral("clipboard_read")},
+        {QStringLiteral("arguments"), QStringLiteral("{}")},
+    };
+    const QJsonObject call{
+        {QStringLiteral("id"), QStringLiteral("call-1")},
+        {QStringLiteral("type"), QStringLiteral("function")},
+        {QStringLiteral("function"), function},
+    };
+
+    MessageRecord assistant;
+    assistant.role = QStringLiteral("assistant");
+    assistant.status = QStringLiteral("complete");
+    assistant.model = QStringLiteral("openrouter/deepseek/deepseek-v4-flash");
+    assistant.sentAt = QStringLiteral("2026-12-14T20:00:00Z");
+    assistant.createdAt = QStringLiteral("2026-12-14T20:00:00Z");
+    assistant.toolCalls = QString::fromUtf8(QJsonDocument(QJsonArray{call}).toJson(QJsonDocument::Compact));
+
+    MessageRecord tool;
+    tool.role = QStringLiteral("tool");
+    tool.status = QStringLiteral("denied");
+    tool.text = QStringLiteral("Denied by user: clipboard_read was not run.");
+    tool.toolCallId = QStringLiteral("call-1");
+    tool.model = assistant.model;
+    tool.sentAt = assistant.sentAt;
+    tool.createdAt = assistant.createdAt;
+
+    TranscriptView view;
+    view.resize(800, 600);
+    view.setMessages({assistant, tool});
+
+    const QString plain = view.document()->toPlainText();
+    QVERIFY(plain.contains(QStringLiteral("denied by you")));
+    QVERIFY(plain.contains(QStringLiteral("⚠")));
+    QVERIFY(!plain.contains(QStringLiteral("→ error:")));
 }
 
 QTEST_MAIN(TranscriptStreamTest)
