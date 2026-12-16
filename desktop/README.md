@@ -2,14 +2,6 @@
 
 A minimal desktop chat client for [OpenRouter](https://openrouter.ai), written in C++17 with Qt 6 Widgets and the KF6 frameworks (KXmlGui, KConfigWidgets, KCoreAddons, KWidgetsAddons, KColorScheme). It targets KDE Plasma on Linux and renders each message with a header line — nick on the left, clock on the right — and the Markdown body beneath it, flush left. It keeps multiple chat threads persisted locally in SQLite, with streaming replies.
 
-## Screenshots
-
-![Main window: thread sidebar, IRC transcript and a tool call](../docs/screenshots/main-window.png)
-
-![Archived chats revealed in the sidebar](../docs/screenshots/archived-chats.png)
-
-![Configure dialog with the OpenRouter, web search and filesystem settings](../docs/screenshots/configure.png)
-
 ## Requirements
 
 On Arch Linux, install the Arch packages `qt6-base` (Widgets, Network, Sql and the SQLite driver), `kconfig`, `kconfigwidgets`, `kcoreaddons`, `kxmlgui`, `kwidgetsaddons`, `kcolorscheme`, `ki18n`, `qt6-webengine` and `kwallet`, plus `cmake` and `g++`. `ctest` comes from CMake. No QML or `qt6-declarative` is needed. The calculator and unit converters are compiled into the app; the currency converter uses the already-required Qt Network stack and needs internet access, but no API key and no extra package. The build requires CMake ≥ 3.21 and a C++17 toolchain. Qt WebEngine pulls in Chromium at runtime, which powers the embedded browser used for web search.
