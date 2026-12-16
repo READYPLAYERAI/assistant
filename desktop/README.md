@@ -1,6 +1,6 @@
 # assistant (desktop)
 
-A minimal desktop chat client for [OpenRouter](https://openrouter.ai), written in C++17 with Qt 6 Widgets and the KF6 frameworks (KXmlGui, KConfigWidgets, KCoreAddons, KWidgetsAddons, KColorScheme). It targets KDE Plasma on Linux and renders an IRC-style transcript. It keeps multiple chat threads persisted locally in SQLite, with streaming replies.
+A minimal desktop chat client for [OpenRouter](https://openrouter.ai), written in C++17 with Qt 6 Widgets and the KF6 frameworks (KXmlGui, KConfigWidgets, KCoreAddons, KWidgetsAddons, KColorScheme). It targets KDE Plasma on Linux and renders each message with a header line — nick on the left, clock on the right — and the Markdown body beneath it, flush left. It keeps multiple chat threads persisted locally in SQLite, with streaming replies.
 
 ## Screenshots
 
@@ -268,18 +268,21 @@ The window title shows `Chat title — assistant` when a titled chat is open.
 
 ## Transcript
 
-The transcript is rendered in a fixed IRC-style format:
+The transcript renders each message as a header line followed by its body:
 
 ```
-10:41 you            | hey, what's a monad?
-10:41 deepseek-flash | A monoid in the category of endofunctors.
+you                                10:41
+hey, what's a monad?
+deepseek-flash                     10:41
+A monoid in the category of endofunctors.
 ```
 
-- Each message is timestamped with the local `HH:mm` clock derived from its stored UTC timestamp.
+- Each message is timestamped with the local `HH:mm` clock, derived from its stored UTC timestamp and shown at the right end of the header line.
 - The nick is `you` for user messages, and the responding model id for assistant messages (the last path segment, elided with `…` when too long).
-- The nick column is fixed-width, so every message body starts at the same x and wrapped lines align under the body.
+- The header line shows the nick on the left and the `HH:mm` clock on the right; the message body follows it, rendered flush left, so wrapped lines use the full width of the transcript.
 - A dim centred date separator is inserted when the local date changes.
 - Blank lines inside a message separate markdown blocks; there are no blank lines between messages.
+- A larger vertical gap separates one message from the next than separates paragraphs inside a message.
 - `(stopped)`, `[error: …]` and `▍` (while streaming) are shown inline.
 - Links are clickable and open in the default browser; only `http://`, `https://` and `mailto:`
   targets are linked, and bare `http(s)` URLs are autolinked.
@@ -288,8 +291,7 @@ The transcript is rendered in a fixed IRC-style format:
   unordered and nested lists, task lists, block quotes and thematic breaks. Tables are rendered
   as aligned text rows.
 - The transcript uses the system font and KDE palette colours, with code in the system fixed-width
-  font on a palette-derived background. The first paragraph of a message stays on the `HH:mm nick |`
-  line; every later block is indented under the body column.
+  font on a palette-derived background. The message body is not indented past the header line.
 - Tool activity is shown as a single dim line per call, not the full results (the model receives the full text):
 
   ```

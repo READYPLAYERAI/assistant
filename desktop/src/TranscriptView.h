@@ -26,6 +26,8 @@ public:
 private:
     friend class TranscriptStreamTest;
     void prepare();
+    void updateHeaderTabStops();
+    void resizeEvent(QResizeEvent *event) override;
     QTextCursor beginBlock(const QTextBlockFormat &format);
     void renderPlaceholder();
     void renderDateIfNeeded(const QDateTime &localTime);
@@ -56,9 +58,8 @@ private:
     QTextCursor m_streamInsert;        // positioned immediately before the caret character
     QString m_streamSource;     // full raw markdown received so far
     int m_committedOffset = 0;  // chars of m_streamSource already rendered immutably
-    int m_bodyStartPos = 0;     // document position just after the IRC prefix ("| ")
+    int m_bodyStartPos = 0;     // document position at the end of the header block where the body starts
     int m_committedDocPos = 0;  // document position where the uncommitted tail starts
-    bool m_inlineBody = true;   // the committed body still sits on the header line
     bool m_flushing = false;    // re-entrancy guard
     bool m_caretInserted = false;
     int m_scanOffset = 0;        // source offset up to which lines have been analysed
@@ -75,6 +76,7 @@ private:
     qreal m_contX = 0;
 
     QTextBlockFormat m_messageFormat;
+    QTextBlockFormat m_headerFormat;
     QTextBlockFormat m_continuationFormat;
 
     QColor m_dim;
@@ -82,6 +84,7 @@ private:
     QTextCharFormat m_bodyFormat;
     md::Theme m_theme;
     QColor m_active;
+    QColor m_assistantNick;
     QColor m_link;
     QColor m_negative;
 };

@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonValue>
 #include <QScrollBar>
+#include <QTextBlock>
 #include <QTextBlockFormat>
 #include <QTextBrowser>
 #include <QTextCharFormat>
@@ -21,6 +22,7 @@
 namespace {
 constexpr int kToolLineMaxChars = 100;
 constexpr int kMaxRenderedMessages = 120;
+constexpr int kHeaderBlockProperty = QTextFormat::UserProperty + 1;
 
 QString truncate(const QString &text, int budget)
 {
@@ -51,6 +53,8 @@ TranscriptView::TranscriptView(QWidget *parent)
     setObjectName(QStringLiteral("transcript"));
     setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard
                             | Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    connect(verticalScrollBar(), &QScrollBar::rangeChanged, this,
+            [this](int, int) { updateHeaderTabStops(); });
 }
 
 void TranscriptView::prepare()
@@ -85,6 +89,14 @@ void TranscriptView::prepare()
     m_continuationFormat.setTopMargin(0);
     m_continuationFormat.setBottomMargin(0);
 
+    m_headerFormat = QTextBlockFormat();
+    m_headerFormat.setLeftMargin(0);
+    m_headerFormat.setTextIndent(0);
+    m_headerFormat.setTopMargin(16);
+    m_headerFormat.setBottomMargin(0);
+    m_headerFormat.setProperty(kHeaderBlockProperty, true);
+    updateHeaderTabStops();
+
     const QPalette pal = palette();
     m_normal = pal.color(QPalette::Active, QPalette::Text);
     m_dim = pal.color(QPalette::Active, QPalette::PlaceholderText);
@@ -94,12 +106,16 @@ void TranscriptView::prepare()
     m_link = pal.color(QPalette::Active, QPalette::Link);
     m_negative = KColorScheme(QPalette::Active, KColorScheme::View)
                      .foreground(KColorScheme::NegativeText).color();
+    m_assistantNick = KColorScheme(QPalette::Active, KColorScheme::View)
+                          .foreground(KColorScheme::NeutralText).color();
+    if (!m_assistantNick.isValid())
+        m_assistantNick = m_normal;
 
     m_bodyFormat = QTextCharFormat();
     m_bodyFormat.setForeground(m_normal);
     m_bodyFormat.setFontWeight(QFont::Normal);
 
-    m_theme.contX = m_contX;
+    m_theme.contX = 0;
     m_theme.base = font();
 
     m_theme.bold = font();
@@ -124,6 +140,35 @@ void TranscriptView::prepare()
         codeBackground = pal.color(QPalette::Active, QPalette::Base);
     m_theme.codeBackground = codeBackground;
     m_theme.ruleColor = m_dim;
+}
+
+void TranscriptView::updateHeaderTabStops()
+{
+    QTextOption::Tab tab;
+    tab.position = qMax<qreal>(0.0, viewport()->width() - 2 * document()->documentMargin());
+    tab.type = QTextOption::RightTab;
+    QList<QTextOption::Tab> tabs;
+    tabs.append(tab);
+
+    m_headerFormat.setTabPositions(tabs);
+
+    for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
+        const QTextBlockFormat format = block.blockFormat();
+        if (!format.property(kHeaderBlockProperty).toBool())
+            continue;
+        if (format.tabPositions() == tabs)
+            continue;
+        QTextBlockFormat updated = format;
+        updated.setTabPositions(tabs);
+        QTextCursor cursor(block);
+        cursor.setBlockFormat(updated);
+    }
+}
+
+void TranscriptView::resizeEvent(QResizeEvent *event)
+{
+    QTextBrowser::resizeEvent(event);
+    updateHeaderTabStops();
 }
 
 QTextCursor TranscriptView::beginBlock(const QTextBlockFormat &format)
@@ -319,22 +364,14 @@ void TranscriptView::renderMessage(const MessageRecord &message)
 
     QTextCharFormat nickFormat;
     nickFormat.setFontWeight(QFont::Bold);
-    nickFormat.setForeground(message.role == QStringLiteral("user") ? m_active : m_normal);
+    nickFormat.setForeground(message.role == QStringLiteral("user") ? m_active : m_assistantNick);
 
-    QTextCharFormat bodyFormat;
-    bodyFormat.setForeground(m_normal);
-    bodyFormat.setFontWeight(QFont::Normal);
-
-    QTextCursor c = beginBlock(m_messageFormat);
-    c.setCharFormat(dimFormat);
-    c.insertText(clock);
-    c.insertText(QStringLiteral(" "));
+    QTextCursor c = beginBlock(m_headerFormat);
     c.setCharFormat(nickFormat);
     c.insertText(nick);
     c.setCharFormat(dimFormat);
     c.insertText(QStringLiteral("\t"));
-    c.insertText(QStringLiteral("| "));
-    c.setCharFormat(bodyFormat);
+    c.insertText(clock);
 
     insertMarkdownBody(c, message);
     insertStatusSuffix(c, message, dimFormat);
@@ -345,10 +382,7 @@ void TranscriptView::renderMessage(const MessageRecord &message)
 void TranscriptView::insertMarkdownBody(QTextCursor &cursor, const MessageRecord &message)
 {
     const QVector<md::Block> blocks = md::parse(message.text);
-    const bool reuseCurrentBlock = !blocks.isEmpty()
-                                   && blocks.first().kind == md::BlockKind::Paragraph
-                                   && blocks.first().quoteLevel == 0;
-    md::render(cursor, blocks, m_theme, reuseCurrentBlock);
+    md::render(cursor, blocks, m_theme, false);
 }
 
 void TranscriptView::insertStatusSuffix(QTextCursor &cursor, const MessageRecord &message,
@@ -389,7 +423,6 @@ void TranscriptView::setMessages(const QVector<MessageRecord> &messages)
     m_fenceChar = QChar();
     m_haveNonBlank = false;
     m_lastNonBlank = QString();
-    m_inlineBody = true;
     m_caretInserted = false;
     m_committedDocPos = 0;
     m_lastDate = QDate();
@@ -427,7 +460,6 @@ void TranscriptView::beginStreaming(const MessageRecord &message)
     m_fenceChar = QChar();
     m_haveNonBlank = false;
     m_lastNonBlank = QString();
-    m_inlineBody = true;
     m_caretInserted = false;
     m_committedDocPos = 0;
 
@@ -593,9 +625,8 @@ void TranscriptView::flushStreaming()
         cursor.setPosition(m_committedDocPos);      // == end of the committed region
         const QVector<md::Block> committed =
             md::parse(m_streamSource.mid(m_committedOffset, boundary - m_committedOffset));
-        md::render(cursor, committed, m_theme, m_inlineBody);
+        md::render(cursor, committed, m_theme, false);
         m_committedOffset = boundary;
-        m_inlineBody = false;
 
         // 3. Remember where the next, still-mutable tail starts.
         QTextCursor endCursor(document());
@@ -613,7 +644,7 @@ void TranscriptView::flushStreaming()
         QTextCursor cursor(document());
         cursor.setPosition(m_committedDocPos);
         md::render(cursor, md::parse(m_streamSource.mid(m_committedOffset)), m_theme,
-                   m_inlineBody);
+                   false);
     }
 
     appendCaret();
@@ -636,10 +667,9 @@ void TranscriptView::finalizeStreaming()
     kill.removeSelectedText();
     QTextCursor cursor(document());
     cursor.setPosition(m_committedDocPos);
-    md::render(cursor, md::parse(m_streamSource.mid(m_committedOffset)), m_theme, m_inlineBody);
+    md::render(cursor, md::parse(m_streamSource.mid(m_committedOffset)), m_theme, false);
     m_committedOffset = m_streamSource.size();
     m_committedDocPos = document()->characterCount() - 1;
-    m_inlineBody = false;
     m_streaming = false;
     m_streamSource.clear();
     m_committedOffset = 0;
@@ -659,7 +689,6 @@ void TranscriptView::appendMessage(const MessageRecord &message)
     m_streaming = false;
     m_streamSource.clear();
     m_committedOffset = 0;
-    m_inlineBody = true;
     m_caretInserted = false;
     m_committedDocPos = 0;
 
@@ -693,7 +722,6 @@ void TranscriptView::clearAll()
     m_fenceChar = QChar();
     m_haveNonBlank = false;
     m_lastNonBlank = QString();
-    m_inlineBody = true;
     m_caretInserted = false;
     m_committedDocPos = 0;
     m_lastDate = QDate();

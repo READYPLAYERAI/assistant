@@ -66,6 +66,7 @@ private Q_SLOTS:
     void streamingPerformanceBudget();
     void findSafeBoundaryRules();
     void toolDeniedLine();
+    void bodyStartsUnderHeader();
 };
 
 void TranscriptStreamTest::streamingMatchesOneShot()
@@ -264,6 +265,34 @@ void TranscriptStreamTest::toolDeniedLine()
     QVERIFY(plain.contains(QStringLiteral("denied by you")));
     QVERIFY(plain.contains(QStringLiteral("⚠")));
     QVERIFY(!plain.contains(QStringLiteral("→ error:")));
+}
+
+void TranscriptStreamTest::bodyStartsUnderHeader()
+{
+    TranscriptView view;
+    view.resize(800, 600);
+    view.setMessages({ makeRecord(QStringLiteral("Some **bold** text."),
+                                  QStringLiteral("complete")) });
+
+    QTextBlock header;
+    for (QTextBlock block = view.document()->begin(); block.isValid(); block = block.next()) {
+        if (block.text().contains(QStringLiteral("deepseek-v4.1-flash"))) {
+            header = block;
+            break;
+        }
+    }
+
+    QVERIFY(header.isValid());
+    QVERIFY(!header.text().contains(QLatin1Char('|')));
+    QCOMPARE(header.text().count(QLatin1Char('\t')), 1);
+    QVERIFY(header.text().startsWith(QStringLiteral("deepseek-v4.1-flash")));
+
+    const QTextBlock body = header.next();
+    QVERIFY(body.isValid());
+    QCOMPARE(header.blockFormat().topMargin(), 16.0);
+    QVERIFY(body.blockFormat().topMargin() < header.blockFormat().topMargin());
+    QCOMPARE(body.text(), QStringLiteral("Some bold text."));
+    QCOMPARE(body.blockFormat().leftMargin(), 0.0);
 }
 
 QTEST_MAIN(TranscriptStreamTest)
